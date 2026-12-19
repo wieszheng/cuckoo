@@ -1,0 +1,4 @@
+-keepattributes *Annotation*
+-dontwarn kotlinx.**
+-dontwarn okhttp3.**
+-dontwarn retrofit2.**

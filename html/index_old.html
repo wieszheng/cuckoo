@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>NeoClock</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        :root {
+            /* NeoClock 品牌色 */
+            --coral: #FF6B6B;
+            --coral-light: #FFA07A;
+            --peach: #FFB4A2;
+            --mint: #4ECDC4;
+            --lavender: #A8DADC;
+            --cream: #FFF8F0;
+            /* 像素色 */
+            --pixel-blue: #00D4FF;
+            --pixel-green: #00FF88;
+            --pixel-purple: #B388FF;
+            --pixel-pink: #FF6EC7;
+            /* 中性色 */
+            --charcoal: #2D3436;
+            --warm-gray: #636E72;
+            --light-gray: #B2BEC3;
+            --off-white: #FAFAFA;
+            /* 功能色 */
+            --success: #4ECDC4;
+            --warning: #FFA07A;
+            --danger: #FF6B6B;
+            /* UI */
+            --bg: #FFF8F0;
+            --card: #FFFFFF;
+            --text: #2D3436;
+            --text-secondary: #636E72;
+            --border: rgba(255, 107, 107, 0.15);
+            --shadow: 0 4px 20px rgba(255, 107, 107, 0.12);
+            --shadow-lg: 0 8px 30px rgba(0, 0, 0, 0.08);
+            --radius: 16px;
+            --radius-sm: 12px;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            background: linear-gradient(135deg, #FFF8F0 0%, #FFE5D9 100%);
+            background-attachment: fixed;
+            color: var(--text);
+            min-height: 100vh;
+            line-height: 1.6;
+        }
+
+        /* 像素格子背景 */
+        body::before {
+            content: '';
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background-image:
+                    linear-gradient(rgba(255, 107, 107, 0.03) 1px, transparent 1px),
+                    linear-gradient(90deg, rgba(255, 107, 107, 0.03) 1px, transparent 1px);
+            background-size: 20px 20px;
+            pointer-events: none;
+            z-index: 0;
+        }
+
+        .container {
+            position: relative;
+            z-index: 1;
+            max-width: 420px;
+            margin: 0 auto;
+            padding: 16px 12px;
+            min-height: 100vh;
+        }
+
+        /* ===== Header ===== */
+        .header {
+            text-align: center;
+            padding: 16px 0 12px;
+        }
+
+        .header h1 {
+            font-size: 20px;
+            font-weight: 800;
+            background: linear-gradient(135deg, #FF6B6B 0%, #FFA07A 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            letter-spacing: -0.02em;
+        }
+
+        .header p {
+            font-size: 13px;
+            color: var(--text-secondary);
+            margin-top: 2px;
+        }
+
+        /* ===== Status Badge ===== */
+        .status-bar {
+            background: var(--card);
+            border-radius: var(--radius-sm);
+            padding: 10px 14px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 12px;
+            box-shadow: var(--shadow);
+            transition: all 0.3s ease;
+            border: 1px solid var(--border);
+        }
+
+        .status-dot {
+            width: 10px; height: 10px;
+            border-radius: 50%;
+            background: var(--warning);
+            flex-shrink: 0;
+            animation: pulse-dot 2s infinite;
+            box-shadow: 0 0 10px rgba(255, 160, 122, 0.5);
+        }
+
+        .status-dot.connected { background: var(--mint); animation: none; box-shadow: 0 0 10px rgba(78, 205, 196, 0.5); }
+        .status-dot.connecting { background: var(--pixel-blue); box-shadow: 0 0 10px rgba(0, 212, 255, 0.5); }
+        .status-dot.failed { background: var(--danger); animation: none; box-shadow: 0 0 10px rgba(255, 107, 107, 0.5); }
+
+        @keyframes pulse-dot {
+            0%,100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.6; transform: scale(0.85); }
+        }
+
+        .status-text {
+            font-size: 12px;
+            color: var(--text-secondary);
+            flex: 1;
+        }
+
+        .status-text strong {
+            color: var(--text);
+            font-weight: 700;
+        }
+
+        /* ===== Cards ===== */
+        .card {
+            background: var(--card);
+            border-radius: var(--radius);
+            padding: 16px;
+            margin-bottom: 12px;
+            box-shadow: var(--shadow);
+            border: 1px solid var(--border);
+        }
+
+        .card-title {
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--text);
+            margin-bottom: 12px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .card-title .icon {
+            width: 32px; height: 32px;
+            background: linear-gradient(135deg, var(--coral), var(--coral-light));
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 4px 12px rgba(255, 107, 107, 0.25);
+        }
+
+        .card-title .icon.mint {
+            background: linear-gradient(135deg, var(--mint), #7DD3C8);
+            box-shadow: 0 4px 12px rgba(78, 205, 196, 0.25);
+        }
+
+        .card-title .icon svg { width: 18px; height: 18px; fill: white; }
+
+        /* ===== WiFi List ===== */
+        .wifi-list {
+            list-style: none;
+            max-height: 240px;
+            overflow-y: auto;
+            scrollbar-width: thin;
+            scrollbar-color: var(--peach) transparent;
+        }
+
+        .wifi-list::-webkit-scrollbar { width: 4px; }
+        .wifi-list::-webkit-scrollbar-thumb { background: var(--peach); border-radius: 4px; }
+
+        .wifi-item {
+            display: flex;
+            align-items: center;
+            padding: 10px;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            gap: 10px;
+            border: 2px solid transparent;
+        }
+
+        .wifi-item:hover {
+            background: rgba(255, 107, 107, 0.05);
+            border-color: var(--peach);
+        }
+
+        .wifi-item.selected {
+            background: rgba(255, 107, 107, 0.08);
+            border-color: var(--coral);
+        }
+
+        .wifi-icon {
+            width: 36px; height: 36px;
+            background: linear-gradient(135deg, #FFF8F0, #FFE5D9);
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+
+        .wifi-icon svg { width: 20px; height: 20px; fill: var(--coral); }
+        .wifi-item.selected .wifi-icon { background: linear-gradient(135deg, var(--coral), var(--coral-light)); }
+        .wifi-item.selected .wifi-icon svg { fill: white; }
+
+        .wifi-info { flex: 1; min-width: 0; }
+        .wifi-name {
+            font-size: 13px;
+            font-weight: 600;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .wifi-detail {
+            font-size: 11px;
+            color: var(--text-secondary);
+            margin-top: 1px;
+        }
+
+        .wifi-detail .detail-icon {
+            vertical-align: middle;
+            margin-right: 2px;
+        }
+
+        .wifi-signal {
+            display: flex;
+            align-items: flex-end;
+            gap: 2px;
+            height: 16px;
+            flex-shrink: 0;
+        }
+
+        .wifi-signal .bar {
+            width: 3px;
+            background: var(--light-gray);
+            border-radius: 2px;
+            transition: all 0.3s ease;
+        }
+
+        .wifi-signal .bar.active { background: var(--mint); }
+        .wifi-signal .bar:nth-child(1) { height: 4px; }
+        .wifi-signal .bar:nth-child(2) { height: 7px; }
+        .wifi-signal .bar:nth-child(3) { height: 10px; }
+        .wifi-signal .bar:nth-child(4) { height: 16px; }
+
+        /* ===== Form ===== */
+        .form-group {
+            margin-bottom: 12px;
+        }
+
+        .form-label {
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--text-secondary);
+            margin-bottom: 5px;
+            display: block;
+        }
+
+        .form-input {
+            width: 100%;
+            padding: 10px 12px;
+            border: 1.5px solid var(--border);
+            border-radius: 8px;
+            font-size: 13px;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            color: var(--text);
+            background: var(--off-white);
+            outline: none;
+            transition: all 0.2s ease;
+        }
+
+        .form-input:focus {
+            border-color: var(--coral);
+            box-shadow: 0 0 0 2px rgba(255, 107, 107, 0.1);
+            background: white;
+        }
+
+        .form-input::placeholder { color: var(--light-gray); }
+
+        .password-wrap {
+            position: relative;
+        }
+
+        .password-toggle {
+            position: absolute;
+            right: 12px;
+            top: 50%;
+            transform: translateY(-50%);
+            background: none;
+            border: none;
+            color: var(--text-secondary);
+            cursor: pointer;
+            padding: 4px;
+            transition: color 0.2s;
+        }
+
+        .password-toggle:hover { color: var(--coral); }
+
+        /* ===== Buttons ===== */
+        .btn {
+            width: 100%;
+            padding: 10px;
+            border: none;
+            border-radius: 9999px;
+            font-size: 13px;
+            font-weight: 700;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+        }
+
+        .btn-primary {
+            background: linear-gradient(135deg, var(--coral), var(--coral-light));
+            color: white;
+            box-shadow: 0 3px 10px rgba(255, 107, 107, 0.35);
+        }
+
+        .btn-primary:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(255, 107, 107, 0.4);
+        }
+
+        .btn-primary:active {
+            transform: translateY(0);
+        }
+
+        .btn-primary:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .btn-outline {
+            background: transparent;
+            color: var(--coral);
+            border: 2px solid var(--coral);
+        }
+
+        .btn-outline:hover {
+            background: rgba(255, 107, 107, 0.08);
+        }
+
+        .btn-mint {
+            background: linear-gradient(135deg, var(--mint), #7DD3C8);
+            color: white;
+            box-shadow: 0 3px 10px rgba(78, 205, 196, 0.35);
+        }
+
+        .btn-mint:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(78, 205, 196, 0.4);
+        }
+
+        .btn-sm {
+            padding: 8px 18px;
+            font-size: 12px;
+            width: auto;
+        }
+
+        /* ===== Loading Spinner ===== */
+        .spinner {
+            width: 16px; height: 16px;
+            border: 2px solid rgba(255,255,255,0.3);
+            border-top-color: white;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            display: none;
+        }
+
+        .btn.loading .spinner { display: block; }
+        .btn.loading .btn-text { display: none; }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* ===== Toast ===== */
+        .toast {
+            position: fixed;
+            bottom: 16px;
+            left: 50%;
+            transform: translateX(-50%) translateY(100px);
+            background: var(--charcoal);
+            color: white;
+            padding: 10px 20px;
+            border-radius: 9999px;
+            font-size: 12px;
+            font-weight: 600;
+            box-shadow: var(--shadow-lg);
+            transition: transform 0.3s ease;
+            z-index: 1000;
+            max-width: 85%;
+            text-align: center;
+        }
+
+        .toast.show { transform: translateX(-50%) translateY(0); }
+        .toast.success { background: linear-gradient(135deg, var(--mint), #7DD3C8); }
+        .toast.error { background: linear-gradient(135deg, var(--coral), var(--coral-light)); }
+
+        /* ===== Scan placeholder ===== */
+        .scan-placeholder {
+            text-align: center;
+            padding: 32px 12px;
+            color: var(--text-secondary);
+        }
+
+        .scan-placeholder svg { width: 48px; height: 48px; fill: var(--peach); margin-bottom: 12px; }
+        .scan-placeholder p { font-size: 13px; }
+
+        /* ===== Footer ===== */
+        .footer {
+            text-align: center;
+            padding: 16px 0;
+            font-size: 11px;
+            color: var(--light-gray);
+        }
+
+        .footer span {
+            color: var(--coral);
+            font-weight: 600;
+        }
+
+        /* 像素风格装饰 */
+        @keyframes float {
+            0%,100% { transform: translateY(0); }
+            50% { transform: translateY(-6px); }
+        }
+
+        .pixel-decoration {
+            position: fixed;
+            width: 8px;
+            height: 8px;
+            background: var(--coral);
+            opacity: 0.15;
+            border-radius: 2px;
+        }
+        .pixel-decoration:nth-child(1) { top: 15%; left: 10%; animation: float 4s ease-in-out infinite; }
+        .pixel-decoration:nth-child(2) { top: 25%; right: 15%; animation: float 5s ease-in-out infinite 0.5s; background: var(--mint); }
+        .pixel-decoration:nth-child(3) { bottom: 20%; left: 8%; animation: float 4.5s ease-in-out infinite 1s; background: var(--pixel-blue); }
+        .pixel-decoration:nth-child(4) { bottom: 30%; right: 12%; animation: float 3.5s ease-in-out infinite 0.3s; background: var(--pixel-purple); }
+    </style>
+</head>
+<body>
+<!-- 像素装饰 -->
+<div class="pixel-decoration"></div>
+<div class="pixel-decoration"></div>
+<div class="pixel-decoration"></div>
+<div class="pixel-decoration"></div>
+
+<div class="container">
+    <!-- Header -->
+    <div class="header">
+        <h1>NeoClock</h1>
+        <p>连接 WiFi 以启用完整功能</p>
+    </div>
+
+    <!-- Status Bar -->
+    <div class="status-bar" id="statusBar">
+        <div class="status-dot" id="statusDot"></div>
+        <div class="status-text" id="statusText">
+            <strong>配网模式</strong> · 等待配置
+        </div>
+    </div>
+
+    <!-- WiFi List Card -->
+    <div class="card">
+        <div class="card-title">
+            <div class="icon">
+                <svg viewBox="0 0 24 24"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></svg>
+            </div>
+            可用网络
+            <button class="btn btn-outline btn-sm" onclick="scanWiFi()" id="scanBtn" style="margin-left:auto">
+                <span class="btn-text">扫描</span>
+                <div class="spinner"></div>
+            </button>
+        </div>
+
+        <div id="wifiListArea">
+            <div class="scan-placeholder" id="scanPlaceholder">
+                <svg viewBox="0 0 24 24"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></svg>
+                <p>点击"扫描"搜索附近的 WiFi 网络</p>
+            </div>
+            <ul class="wifi-list" id="wifiList" style="display:none"></ul>
+        </div>
+    </div>
+
+    <!-- Connect Form Card -->
+    <div class="card" id="connectCard">
+        <div class="card-title">
+            <div class="icon mint">
+                <svg viewBox="0 0 24 24"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zM12 17c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1s3.1 1.39 3.1 3.1v2z"/></svg>
+            </div>
+            连接网络
+        </div>
+
+        <div class="form-group">
+            <label class="form-label">WiFi 名称 (SSID)</label>
+            <input type="text" class="form-input" id="ssidInput" placeholder="选择或输入 WiFi 名称" autocomplete="off">
+        </div>
+
+        <div class="form-group">
+            <label class="form-label">密码</label>
+            <div class="password-wrap">
+                <input type="password" class="form-input" id="passInput" placeholder="输入 WiFi 密码" autocomplete="off">
+                <button class="password-toggle" onclick="togglePassword()" type="button">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" id="eyeIcon">
+                        <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>
+                    </svg>
+                </button>
+            </div>
+        </div>
+
+        <button class="btn btn-primary" id="connectBtn" onclick="connectWiFi()">
+            <span class="btn-text">连接</span>
+            <div class="spinner"></div>
+        </button>
+    </div>
+
+    <div class="footer">
+        <span>NeoClock</span> · 像素时钟 · ESP32
+    </div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<script>
+    let selectedSSID = '';
+    let statusTimer = null;
+
+    // ===== 请求封装（XMLHttpRequest，兼容 ESP32 浏览器） =====
+    function request(url, method, data) {
+        return new Promise((resolve, reject) => {
+            const x = new XMLHttpRequest();
+            x.open(method || 'GET', url, true);
+            x.onload = () => {
+                try { resolve(JSON.parse(x.responseText)); }
+                catch (e) { reject(new Error('设备响应异常')); }
+            };
+            x.onerror = () => reject(new Error('网络错误'));
+            if (data) {
+                x.setRequestHeader('Content-Type', 'application/json');
+                x.send(JSON.stringify(data));
+            } else {
+                x.send();
+            }
+        });
+    }
+
+    // ===== WiFi 扫描 =====
+    async function scanWiFi() {
+        const btn = document.getElementById('scanBtn');
+        btn.classList.add('loading');
+        btn.disabled = true;
+
+        try {
+            const data = await request('/scan');
+            renderWiFiList(data.networks || []);
+            showToast('发现 ' + (data.count || 0) + ' 个网络', 'success');
+        } catch (e) {
+            showToast('扫描失败', 'error');
+        } finally {
+            btn.classList.remove('loading');
+            btn.disabled = false;
+        }
+    }
+
+    function renderWiFiList(networks) {
+        const list = document.getElementById('wifiList');
+        const placeholder = document.getElementById('scanPlaceholder');
+
+        if (!networks.length) {
+            placeholder.style.display = 'block';
+            list.style.display = 'none';
+            return;
+        }
+
+        placeholder.style.display = 'none';
+        list.style.display = 'block';
+
+        // 按信号强度排序，去重
+        const seen = new Set();
+        const unique = networks.filter(n => {
+            if (!n.ssid || seen.has(n.ssid)) return false;
+            seen.add(n.ssid);
+            return true;
+        }).sort((a,b) => b.rssi - a.rssi);
+
+        list.innerHTML = unique.map(n => {
+            const bars = getSignalBars(n.rssi);
+            const lockIcon = n.secure
+                ? '<svg class="detail-icon" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/></svg>'
+                : '<svg class="detail-icon" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M12 17c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6-9h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6h1.9c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm0 12H6V10h12v10z"/></svg>';
+            return `<li class="wifi-item${n.ssid === selectedSSID ? ' selected' : ''}" onclick="selectWiFi('${escapeHtml(n.ssid)}', ${n.secure})">
+                    <div class="wifi-icon">
+                        <svg viewBox="0 0 24 24"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></svg>
+                    </div>
+                    <div class="wifi-info">
+                        <div class="wifi-name">${escapeHtml(n.ssid)}</div>
+                        <div class="wifi-detail">${lockIcon} CH ${n.channel || '-'}</div>
+                    </div>
+                    <div class="wifi-signal">
+                        <div class="bar ${bars >= 1 ? 'active' : ''}"></div>
+                        <div class="bar ${bars >= 2 ? 'active' : ''}"></div>
+                        <div class="bar ${bars >= 3 ? 'active' : ''}"></div>
+                        <div class="bar ${bars >= 4 ? 'active' : ''}"></div>
+                    </div>
+                </li>`;
+        }).join('');
+    }
+
+    function getSignalBars(rssi) {
+        if (rssi >= -50) return 4;
+        if (rssi >= -60) return 3;
+        if (rssi >= -70) return 2;
+        return 1;
+    }
+
+    function selectWiFi(ssid, secure) {
+        selectedSSID = ssid;
+        document.getElementById('ssidInput').value = ssid;
+        document.getElementById('passInput').focus();
+
+        // 更新选中状态
+        document.querySelectorAll('.wifi-item').forEach(el => el.classList.remove('selected'));
+        event.currentTarget.classList.add('selected');
+    }
+
+    // ===== WiFi 连接 =====
+    async function connectWiFi() {
+        const ssid = document.getElementById('ssidInput').value.trim();
+        const pass = document.getElementById('passInput').value;
+
+        if (!ssid) { showToast('请输入 WiFi 名称', 'error'); return; }
+
+        const btn = document.getElementById('connectBtn');
+        btn.classList.add('loading');
+        btn.disabled = true;
+
+        try {
+            const data = await request('/connect', 'POST', { ssid, password: pass });
+
+            if (data.ok) {
+                showToast('正在连接 ' + ssid + '...', 'success');
+                startStatusPolling();
+            } else {
+                showToast(data.msg || '连接请求失败', 'error');
+                btn.classList.remove('loading');
+                btn.disabled = false;
+            }
+        } catch (e) {
+            showToast('请求失败，请重试', 'error');
+            btn.classList.remove('loading');
+            btn.disabled = false;
+        }
+    }
+
+    // ===== 状态轮询 =====
+    function startStatusPolling() {
+        if (statusTimer) clearInterval(statusTimer);
+
+        statusTimer = setInterval(async () => {
+            try {
+                const data = await request('/status');
+                updateStatusUI(data);
+
+                // 连接成功或失败后停止轮询
+                if (data.state === 2) { // CONNECTED
+                    clearInterval(statusTimer);
+                    statusTimer = null;
+                    const btn = document.getElementById('connectBtn');
+                    btn.classList.remove('loading');
+                    btn.disabled = false;
+                    showToast('连接成功！IP: ' + data.ip, 'success');
+                } else if (data.state === 5) { // CONNECT_FAILED
+                    clearInterval(statusTimer);
+                    statusTimer = null;
+                    const btn = document.getElementById('connectBtn');
+                    btn.classList.remove('loading');
+                    btn.disabled = false;
+                    showToast('连接失败: ' + (data.message || ''), 'error');
+                }
+            } catch (e) { /* ignore fetch errors during connecting */ }
+        }, 2000);
+    }
+
+    function updateStatusUI(data) {
+        const dot = document.getElementById('statusDot');
+        const text = document.getElementById('statusText');
+
+        dot.className = 'status-dot';
+
+        switch (data.state) {
+            case 2: // CONNECTED
+                dot.classList.add('connected');
+                text.innerHTML = '<strong>已连接</strong> · ' + (data.ssid || '') + ' · ' + (data.ip || '');
+                break;
+            case 1: // CONNECTING
+                dot.classList.add('connecting');
+                text.innerHTML = '<strong>正在连接</strong> · ' + (data.ssid || '');
+                break;
+            case 5: // FAILED
+                dot.classList.add('failed');
+                text.innerHTML = '<strong>连接失败</strong> · ' + (data.message || '');
+                break;
+            default:
+                text.innerHTML = '<strong>配网模式</strong> · 等待配置';
+        }
+    }
+
+    // ===== 工具函数 =====
+    function togglePassword() {
+        const p = document.getElementById('passInput');
+        p.type = p.type === 'password' ? 'text' : 'password';
+    }
+
+    function escapeHtml(s) {
+        return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+    }
+
+    function showToast(msg, type) {
+        const t = document.getElementById('toast');
+        t.textContent = msg;
+        t.className = 'toast' + (type ? ' ' + type : '');
+        t.classList.add('show');
+        setTimeout(() => t.classList.remove('show'), 3000);
+    }
+
+    // ===== 启动时自动扫描 & 获取状态 =====
+    window.addEventListener('load', () => {
+        scanWiFi();
+        request('/status').then(updateStatusUI).catch(() => {});
+    });
+</script>
+</body>
+</html>

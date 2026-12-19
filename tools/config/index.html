@@ -1,0 +1,1993 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-accent="cyan">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cuckoo 配置台 · HTTP API v1</title>
+<style>
+/* ==========================================================================
+   Cuckoo 配置台 · "NEON MATRIX" 科技控制台
+   默认深空蓝黑 + 青/紫霓虹渐变，玻璃拟态卡片、径向光晕、点阵网格、
+   扫描光带与发光描边；浅色主题为冷白玻璃版，强调色自动转深色系。
+   配色可通过顶栏 4 色圆点切换（data-accent）。
+   ========================================================================== */
+:root{
+  color-scheme:dark;
+  --bg:#060a17;
+  --glow-a:rgba(45,190,255,.20);
+  --glow-b:rgba(155,90,255,.17);
+  --grid:rgba(130,180,255,.045);
+  --surface:rgba(17,26,50,.72);
+  --surface-2:rgba(11,18,38,.78);
+  --surface-3:rgba(38,52,88,.52);
+  --border:rgba(125,165,235,.15);
+  --border-strong:rgba(135,180,250,.32);
+  --text:#eaf2ff; --dim:#a6badc; --faint:#768bb5;
+  --accent:#3ce4ff; --accent-2:#a278ff;
+  --accent-soft:color-mix(in srgb,var(--accent) 14%,transparent);
+  --accent-glow:color-mix(in srgb,var(--accent) 38%,transparent);
+  --grad:linear-gradient(112deg,var(--accent),var(--accent-2));
+  --on-accent:#04121e;
+  --teal:#4fe0d0; --teal-soft:rgba(79,224,208,.11);
+  --ok:#3ee6a2; --ok-soft:rgba(62,230,162,.11);
+  --warn:#ffc95c; --warn-soft:rgba(255,201,92,.11);
+  --danger:#ff6f92; --danger-soft:rgba(255,111,146,.11);
+  --shadow:0 18px 46px rgba(0,0,0,.46);
+  --shadow-sm:0 8px 26px rgba(0,0,0,.22);
+  --radius:14px; --radius-sm:9px; --radius-xs:6px;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Consolas,"Liberation Mono",monospace;
+  --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+:root[data-theme="light"]{
+  color-scheme:light;
+  --bg:#eef3ff;
+  --glow-a:rgba(45,150,255,.20);
+  --glow-b:rgba(150,90,245,.14);
+  --grid:rgba(50,90,170,.05);
+  --surface:rgba(255,255,255,.84);
+  --surface-2:rgba(241,246,255,.9);
+  --surface-3:rgba(223,233,255,.82);
+  --border:rgba(60,95,170,.15);
+  --border-strong:rgba(60,95,170,.30);
+  --text:#0f1c3a; --dim:#475d8a; --faint:#7a8db4;
+  --on-accent:#ffffff;
+  --teal:#0a8f85; --teal-soft:rgba(10,143,133,.10);
+  --ok:#0b8f5c; --ok-soft:rgba(11,143,92,.10);
+  --warn:#a06a00; --warn-soft:rgba(160,106,0,.10);
+  --danger:#c22a55; --danger-soft:rgba(194,42,85,.10);
+  --shadow:0 18px 46px rgba(30,55,110,.16);
+  --shadow-sm:0 8px 24px rgba(30,55,110,.10);
+}
+/* 霓虹配色（深色/通用） */
+:root[data-accent="violet"]{--accent:#bb8bff;--accent-2:#ff78d9}
+:root[data-accent="magenta"]{--accent:#ff70b3;--accent-2:#ffb45e}
+:root[data-accent="amber"]{--accent:#ffc44d;--accent-2:#ff7a45}
+/* 浅色主题下自动换深色系强调色，保证文字对比度 */
+:root[data-theme="light"][data-accent="cyan"]{--accent:#0b83dc;--accent-2:#7440e0}
+:root[data-theme="light"][data-accent="violet"]{--accent:#7b46e8;--accent-2:#c62b96}
+:root[data-theme="light"][data-accent="magenta"]{--accent:#c82a86;--accent-2:#c4740b}
+:root[data-theme="light"][data-accent="amber"]{--accent:#a96104;--accent-2:#c73f1c}
+
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;padding:0}
+body{
+  background-color:var(--bg); color:var(--text); min-height:100vh;
+  background-image:
+    radial-gradient(920px 640px at 7% -8%,var(--glow-a),transparent 68%),
+    radial-gradient(860px 620px at 97% 2%,var(--glow-b),transparent 66%),
+    radial-gradient(760px 700px at 50% 112%,color-mix(in srgb,var(--accent) 9%,transparent),transparent 72%),
+    linear-gradient(var(--grid) 1px,transparent 1px),
+    linear-gradient(90deg,var(--grid) 1px,transparent 1px);
+  background-size:100% 100%,100% 100%,100% 100%,40px 40px,40px 40px;
+  background-repeat:no-repeat,no-repeat,no-repeat,repeat,repeat;
+  background-attachment:fixed;
+  font:13.5px/1.6 var(--sans);
+  -webkit-font-smoothing:antialiased;
+}
+/* 缓慢横移的极光带 + 细扫描线 */
+body::before{
+  content:"";position:fixed;top:-45%;left:-32%;width:58%;height:190%;z-index:0;pointer-events:none;
+  background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--accent) 8%,transparent),color-mix(in srgb,var(--accent-2) 7%,transparent),transparent);
+  filter:blur(64px);animation:sweep 20s ease-in-out infinite alternate;
+}
+body::after{
+  content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+  background:repeating-linear-gradient(0deg,rgba(255,255,255,.016) 0px,rgba(255,255,255,.016) 1px,transparent 1px,transparent 4px);
+  opacity:.7;
+}
+@keyframes sweep{from{transform:translateX(-10%) skewX(-16deg)}to{transform:translateX(250%) skewX(-16deg)}}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:var(--accent)}
+code,.mono,pre{font-family:var(--mono);font-size:12px;font-variant-numeric:tabular-nums}
+code{background:var(--surface-3);padding:1px 6px;border-radius:var(--radius-xs);color:var(--accent);border:1px solid var(--border)}
+h1,h2,h3,h4{margin:0;line-height:1.35}
+h1{font:700 22px/1.3 var(--sans);letter-spacing:-.02em}
+h2{font:700 13.5px/1.4 var(--sans);letter-spacing:.02em}
+h3{font:700 13px/1.4 var(--sans)}
+p{margin:0}
+.sub,.hint{color:var(--dim);font-size:11.5px;font-family:var(--mono)}
+.hint{font-size:11px;color:var(--faint)}
+.sprite{position:absolute;width:0;height:0;overflow:hidden}
+.ico{width:16px;height:16px;flex:none;display:inline-block;vertical-align:-3px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ico.lg{width:20px;height:20px}
+
+/* ---------- 顶栏：玻璃铭牌 + 连接参数 ---------- */
+.topbar{
+  position:sticky;top:0;z-index:40;
+  background:color-mix(in srgb,var(--bg) 76%,transparent);
+  backdrop-filter:blur(20px) saturate(150%);-webkit-backdrop-filter:blur(20px) saturate(150%);
+  border-bottom:1px solid var(--border);
+}
+.topbar::after{
+  content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;
+  background:linear-gradient(90deg,transparent,var(--accent),var(--accent-2),transparent);
+  background-size:200% 100%;opacity:.8;animation:flow 9s linear infinite;
+}
+@keyframes flow{to{background-position:200% 0}}
+.topbar-inner{max-width:1440px;margin:0 auto;padding:10px 24px;display:flex;align-items:flex-end;gap:18px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:11px;min-width:212px;padding-bottom:2px}
+.brand-mark{
+  width:36px;height:36px;border:1px solid var(--border-strong);border-radius:11px;
+  background:linear-gradient(150deg,color-mix(in srgb,var(--accent) 16%,transparent),rgba(4,10,24,.92));
+  display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(2,1fr);gap:2px;padding:6px;flex:none;
+  box-shadow:0 0 22px var(--accent-glow),inset 0 0 12px rgba(0,0,0,.45);
+}
+.brand-mark i{display:block;border-radius:2px;background:color-mix(in srgb,var(--text) 13%,transparent)}
+.brand-mark i:nth-child(2),.brand-mark i:nth-child(3),.brand-mark i:nth-child(5),.brand-mark i:nth-child(8){
+  background:var(--grad);box-shadow:0 0 9px var(--accent-glow);
+}
+:root[data-theme="light"] .brand-mark{background:linear-gradient(150deg,#0e1c3d,#1b2d5c)}
+.brand-title{
+  font:700 15px/1.3 var(--sans);letter-spacing:.01em;
+  background:var(--grad);-webkit-background-clip:text;background-clip:text;
+  -webkit-text-fill-color:transparent;color:transparent;
+}
+.brand-sub{font:600 9.5px/1.5 var(--mono);color:var(--faint);letter-spacing:.12em;text-transform:uppercase}
+.connect{display:flex;align-items:flex-end;gap:8px;flex:1;min-width:400px;flex-wrap:wrap}
+.conn-field{display:flex;flex-direction:column;gap:4px}
+.conn-field label{font:600 9.5px/1.4 var(--mono);color:var(--dim);letter-spacing:.1em;text-transform:uppercase}
+.conn-field label .hint{font-size:9.5px;letter-spacing:0;text-transform:none}
+.conn-field.host{flex:1;min-width:190px}
+.conn-field.token{width:180px}
+.input-wrap{position:relative;display:flex}
+.input-wrap input{padding-right:34px;width:100%}
+.input-wrap button{position:absolute;right:3px;top:3px;bottom:3px;width:30px;border:0;background:transparent;color:var(--faint);cursor:pointer;border-radius:var(--radius-xs)}
+.input-wrap button:hover{background:var(--surface-3);color:var(--accent)}
+.top-actions{display:flex;align-items:center;gap:8px;padding-bottom:1px;flex-wrap:wrap}
+.status{
+  display:flex;align-items:center;gap:8px;font:600 11px/1.3 var(--mono);color:var(--dim);white-space:nowrap;
+  padding:6px 11px;border:1px solid var(--border-strong);border-radius:999px;background:var(--surface-2);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.05);
+}
+.status .dot{width:8px;height:8px;border-radius:50%;background:var(--faint);flex:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--faint) 18%,transparent)}
+.status[data-kind="loading"] .dot{background:var(--warn);box-shadow:0 0 12px var(--warn);animation:pulse 1s infinite}
+.status[data-kind="ok"] .dot{background:var(--ok);box-shadow:0 0 10px var(--ok),0 0 0 3px var(--ok-soft);animation:breathe 2.6s ease-in-out infinite}
+.status[data-kind="error"] .dot{background:var(--danger);box-shadow:0 0 10px var(--danger),0 0 0 3px var(--danger-soft)}
+@keyframes pulse{50%{opacity:.35}}
+@keyframes breathe{50%{box-shadow:0 0 18px var(--ok),0 0 0 5px var(--ok-soft)}}
+.channel-chip{
+  display:inline-flex;align-items:center;gap:7px;font:600 10px/1.3 var(--mono);letter-spacing:.04em;
+  padding:4px 10px;border:1px solid var(--border-strong);border-radius:999px;
+  background:var(--surface-3);color:var(--dim);white-space:nowrap;
+}
+.channel-chip::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor}
+.channel-chip.proxy{
+  background:var(--teal-soft);color:var(--teal);border-color:color-mix(in srgb,var(--teal) 45%,transparent);
+  box-shadow:0 0 18px color-mix(in srgb,var(--teal) 18%,transparent);
+}
+.conn-opts{
+  max-width:1440px;margin:0 auto;padding:7px 24px;display:flex;gap:18px;align-items:center;flex-wrap:wrap;
+  font:500 10.5px/1.5 var(--mono);letter-spacing:.02em;color:var(--dim);
+  background:color-mix(in srgb,var(--surface-2) 68%,transparent);border-bottom:1px solid var(--border);
+}
+.conn-opts label{display:flex;align-items:center;gap:6px;cursor:pointer}
+.conn-opts .hint{margin-left:auto;font-size:10.5px}
+
+/* ---------- 霓虹配色切换 ---------- */
+.accent-picker{display:flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid var(--border-strong);border-radius:999px;background:var(--surface-2)}
+.ap-dot{
+  width:14px;height:14px;border-radius:50%;border:1px solid rgba(255,255,255,.28);
+  background:var(--dot);cursor:pointer;padding:0;flex:none;
+  transition:transform .18s,box-shadow .18s;
+}
+.ap-dot:hover{transform:scale(1.2)}
+.ap-dot[aria-pressed="true"]{transform:scale(1.12);box-shadow:0 0 0 2px var(--bg),0 0 0 3.5px var(--dot-solid,var(--accent)),0 0 14px var(--dot-solid,var(--accent))}
+.ap-dot:focus-visible{outline:2px solid var(--text);outline-offset:3px}
+.ap-cyan{--dot:linear-gradient(135deg,#3ce4ff,#a278ff);--dot-solid:#3ce4ff}
+.ap-violet{--dot:linear-gradient(135deg,#bb8bff,#ff78d9);--dot-solid:#bb8bff}
+.ap-magenta{--dot:linear-gradient(135deg,#ff70b3,#ffb45e);--dot-solid:#ff70b3}
+.ap-amber{--dot:linear-gradient(135deg,#ffc44d,#ff7a45);--dot-solid:#ffc44d}
+
+/* ---------- 骨架：编号导航 + 内容区 ---------- */
+.shell{max-width:1440px;margin:0 auto;padding:20px 24px 80px;display:grid;grid-template-columns:206px minmax(0,1fr);gap:22px;align-items:start;position:relative;z-index:1}
+.sidebar{position:sticky;top:118px;counter-reset:nav;display:flex;flex-direction:column;gap:3px;padding-right:6px}
+.nav-label{font:700 10px/1.4 var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--faint);padding:4px 10px 10px;margin-bottom:6px;border-bottom:1px solid var(--border)}
+.nav-item{
+  display:flex;align-items:center;gap:9px;width:100%;padding:9px 10px;border:1px solid transparent;
+  border-left:2px solid transparent;background:transparent;border-radius:var(--radius-sm);
+  cursor:pointer;color:var(--dim);font-size:13px;text-align:left;counter-increment:nav;
+  transition:background .18s,color .18s,box-shadow .18s,transform .18s;
+}
+.nav-item::before{content:counter(nav,decimal-leading-zero);font:600 10px/1 var(--mono);color:var(--faint);width:17px;flex:none}
+.nav-item:hover{background:var(--surface-3);color:var(--text);transform:translateX(2px)}
+.nav-item[aria-current="page"]{
+  background:linear-gradient(90deg,var(--accent-soft),transparent);
+  color:var(--accent);border-left-color:var(--accent);font-weight:700;
+  box-shadow:inset 0 0 24px var(--accent-soft),0 0 20px color-mix(in srgb,var(--accent) 8%,transparent);
+}
+.nav-item[aria-current="page"]::before{color:var(--accent)}
+.nav-item .ico{width:16px;height:16px}
+.nav-badge{margin-left:auto;font:600 10.5px/1 var(--mono);color:var(--faint)}
+.nav-item[aria-current="page"] .nav-badge{color:var(--accent)}
+.side-card{margin-top:18px;border:1px solid var(--border-strong);background:var(--surface);backdrop-filter:blur(14px);border-radius:var(--radius);padding:13px;box-shadow:var(--shadow-sm)}
+.side-card .side-title{font:700 9.5px/1.4 var(--mono);color:var(--faint);letter-spacing:.16em;text-transform:uppercase;margin-bottom:9px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+.side-card .side-row{display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:3px 0;color:var(--dim)}
+.side-card .side-row b{color:var(--text);font-weight:600;font-family:var(--mono);font-size:11.5px;text-align:right;word-break:break-all}
+.side-card .kv{grid-template-columns:auto minmax(0,1fr);gap:0 6px;font-size:11.5px}
+.side-card .kv>div{padding:3px 0;font-family:inherit}
+.side-card .kv>div:nth-child(even){font-family:var(--mono);font-size:11px}
+main{min-width:0}
+.view{animation:fade .26s ease}
+@keyframes fade{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+.view-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin:0 0 18px;padding-bottom:14px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.view-head h1{display:flex;align-items:center;gap:11px;flex-wrap:wrap}
+.sec-no{
+  font:700 11px/1 var(--mono);color:var(--on-accent);background:var(--grad);border:0;
+  padding:6px 9px;border-radius:7px;letter-spacing:.08em;flex:none;box-shadow:0 4px 18px var(--accent-glow);
+}
+.view-head p{margin-top:7px;font:500 11.5px/1.5 var(--mono);color:var(--dim)}
+.view-head .head-actions{display:flex;gap:8px;flex-wrap:wrap}
+
+/* ---------- 设备读数条 ---------- */
+.readout{
+  display:grid;grid-template-columns:repeat(6,minmax(0,1fr));
+  border:1px solid var(--border-strong);background:var(--surface);
+  backdrop-filter:blur(16px);border-radius:var(--radius);margin:0 0 18px;
+  overflow:hidden;box-shadow:var(--shadow-sm);
+}
+.readout>div{padding:11px 14px;border-right:1px solid var(--border);min-width:0;position:relative}
+.readout>div:last-child{border-right:0}
+.readout>div::before{content:"";position:absolute;top:0;left:12px;right:12px;height:2px;background:var(--grad);opacity:.9;border-radius:0 0 3px 3px}
+.readout .rk{font:600 9.5px/1.3 var(--mono);text-transform:uppercase;letter-spacing:.13em;color:var(--faint);white-space:nowrap}
+.readout .rv{font:700 15px/1.5 var(--mono);color:var(--text);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.readout .rv.hot{background:var(--grad);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent}
+
+/* ---------- 卡片与栅格 ---------- */
+.card{
+  background:linear-gradient(158deg,color-mix(in srgb,var(--surface) 88%,transparent),var(--surface-2));
+  border:1px solid var(--border);border-radius:var(--radius);padding:18px 20px;
+  box-shadow:var(--shadow-sm);margin-bottom:16px;min-width:0;position:relative;
+  backdrop-filter:blur(16px);transition:border-color .2s,box-shadow .2s;
+}
+.card:hover{border-color:var(--border-strong);box-shadow:var(--shadow)}
+.card::before{content:"";position:absolute;top:-1px;left:20px;right:20px;height:1px;background:linear-gradient(90deg,transparent,var(--accent),var(--accent-2),transparent);opacity:.75}
+.card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;margin-bottom:13px;padding-bottom:11px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.card-head p{margin-top:4px}
+.card>hr{border:0;border-top:1px solid var(--border);margin:16px 0}
+.cols-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.cols-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
+.cols-2>.card,.cols-3>.card{margin-bottom:0}
+.kv{display:grid;grid-template-columns:minmax(110px,auto) 1fr;gap:0;font-size:12.5px}
+.kv>div{padding:7px 0;border-bottom:1px solid var(--border);min-width:0}
+.kv>div:nth-child(odd){color:var(--dim)}
+.kv>div:nth-child(even){text-align:right;word-break:break-all;font-family:var(--mono);font-size:12px}
+.kv>div:nth-last-child(-n+2){border-bottom:0}
+.kv>.empty,.kv>.alert{grid-column:1/-1;margin:8px 0}
+.pill{display:inline-block;font:600 10.5px/1.4 var(--mono);padding:2px 9px;border-radius:999px;background:var(--surface-3);color:var(--dim);border:1px solid var(--border);vertical-align:1px}
+.pill.on{background:var(--ok-soft);color:var(--ok);border-color:transparent}
+.pill.off{background:var(--danger-soft);color:var(--danger);border-color:transparent}
+.pill.acc{background:var(--accent-soft);color:var(--accent);border-color:transparent}
+
+/* ---------- 表单：标签左 / 控件右的参数表 ---------- */
+.field{display:grid;grid-template-columns:minmax(140px,38%) minmax(0,1fr);gap:8px 14px;align-items:center;padding:9px 10px;margin:0 -10px;border-radius:var(--radius-sm);border-bottom:1px solid var(--border);min-width:0;transition:background .18s}
+.field:hover{background:color-mix(in srgb,var(--accent) 5%,transparent)}
+.field:last-child{border-bottom:0}
+.field>label:first-child{font-size:12.5px;font-weight:600;color:var(--text);line-height:1.45}
+.field>label:first-child .hint{display:block;margin:2px 0 0;font-size:10.5px;line-height:1.4}
+.field>p.hint,.field>.hint{grid-column:2}
+.field>*:not(label){min-width:0}
+.row>.field{grid-template-columns:1fr;gap:5px;align-items:start}
+input[type=text],input[type=number],input[type=password],input[type=url],select,textarea{
+  width:100%;padding:8px 11px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);
+  background:var(--surface-2);outline:none;transition:border-color .18s,box-shadow .18s,background .18s;min-width:0;
+  font-size:12.5px;font-variant-numeric:tabular-nums;
+}
+input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft),0 0 20px var(--accent-glow);background:var(--surface)}
+input:disabled,select:disabled,textarea:disabled{opacity:.45;cursor:not-allowed}
+input::placeholder{color:var(--faint)}
+textarea{resize:vertical;min-height:70px}
+select{cursor:pointer;appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%);background-position:calc(100% - 17px) 52%,calc(100% - 12px) 52%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:32px}
+input[type=color]{width:44px;height:34px;padding:3px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--surface-2);cursor:pointer;flex:none}
+input[type=range]{flex:1;min-width:70px;accent-color:var(--accent);cursor:pointer}
+input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;cursor:pointer;flex:none}
+input[type=file]{width:100%;font-size:12px;color:var(--dim)}
+input[type=file]::file-selector-button{padding:7px 12px;margin-right:10px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--surface-3);cursor:pointer;color:var(--text);font-family:var(--mono)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.row.tight{gap:6px}
+.row>input,.row>select{flex:1;min-width:0;width:auto}
+.btn-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.range-row{display:flex;gap:8px;align-items:center}
+.range-row input[type=number]{width:74px;flex:none;text-align:center;font-family:var(--mono)}
+.color-row{display:flex;gap:8px;align-items:center}
+.color-row input[type=text]{font-family:var(--mono);flex:1}
+.check,.switch-label{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--dim);cursor:pointer}
+.check.on{color:var(--text)}
+.switch{position:relative;width:40px;height:22px;flex:none}
+.switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:2}
+.switch span{position:absolute;inset:0;border-radius:999px;background:var(--surface-3);border:1px solid var(--border-strong);transition:background .2s,box-shadow .2s}
+.switch span::after{content:"";position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .2s}
+.switch input:checked+span{background:var(--grad);border-color:transparent;box-shadow:0 0 16px var(--accent-glow)}
+.switch input:checked+span::after{transform:translateX(18px);background:var(--on-accent)}
+.switch input:focus-visible+span{box-shadow:0 0 0 3px var(--accent-soft)}
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:8px 13px;
+  border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--surface-3);
+  cursor:pointer;font:600 11.5px/1.3 var(--mono);letter-spacing:.02em;white-space:nowrap;
+  transition:background .18s,border-color .18s,color .18s,transform .12s,box-shadow .18s,opacity .18s;
+}
+.btn:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 13%,var(--surface-3));border-color:var(--accent);color:var(--text);box-shadow:0 0 18px var(--accent-glow)}
+.btn:active:not(:disabled){transform:translateY(1px)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn-primary{background:var(--grad);border-color:transparent;color:var(--on-accent);box-shadow:0 6px 22px var(--accent-glow)}
+.btn-primary:hover:not(:disabled){background:var(--grad);border-color:transparent;color:var(--on-accent);filter:brightness(1.14);box-shadow:0 8px 30px var(--accent-glow);transform:translateY(-1px)}
+.btn-danger{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 40%,var(--border))}
+.btn-danger:hover:not(:disabled){background:var(--danger-soft);border-color:var(--danger);color:var(--danger);box-shadow:0 0 18px color-mix(in srgb,var(--danger) 25%,transparent)}
+.btn-ghost{border-color:transparent;background:var(--surface-3)}
+.btn-sm{padding:5px 9px;font-size:11px;border-radius:var(--radius-xs)}
+.icon-btn{width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--surface-2);color:var(--dim);cursor:pointer;flex:none;transition:color .18s,border-color .18s,box-shadow .18s}
+.icon-btn:hover{color:var(--accent);border-color:var(--accent);box-shadow:0 0 16px var(--accent-glow)}
+.btn.is-busy{opacity:.7;pointer-events:none}
+.btn.is-busy::before{content:"";width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite;margin-right:2px}
+@keyframes spin{to{transform:rotate(360deg)}}
+fieldset{border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;margin:0 0 14px}
+legend{font:600 11px/1.4 var(--mono);color:var(--dim);padding:0 6px;letter-spacing:.06em}
+
+/* ---------- 提示 / 空态 ---------- */
+.alert{display:flex;gap:9px;padding:11px 13px;border-radius:var(--radius-sm);font-size:12.2px;line-height:1.6;border:1px solid transparent;margin:12px 0;backdrop-filter:blur(10px)}
+.alert .ico{margin-top:2px}
+.alert.info{background:var(--teal-soft);color:var(--teal);border-color:color-mix(in srgb,var(--teal) 26%,transparent)}
+.alert.warn{background:var(--warn-soft);color:var(--warn);border-color:color-mix(in srgb,var(--warn) 26%,transparent)}
+.alert.danger{background:var(--danger-soft);color:var(--danger);border-color:color-mix(in srgb,var(--danger) 26%,transparent)}
+.alert.ok{background:var(--ok-soft);color:var(--ok);border-color:color-mix(in srgb,var(--ok) 26%,transparent)}
+.alert code{background:color-mix(in srgb,currentColor 10%,transparent);border-color:transparent;color:inherit}
+.empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:26px 16px;text-align:center;color:var(--faint);font-size:12.5px;border:1px dashed var(--border-strong);border-radius:var(--radius-sm);background:var(--surface-2)}
+.empty .ico{width:24px;height:24px;opacity:.6}
+.offline{min-height:58vh;display:flex;align-items:center;justify-content:center}
+.offline-card{
+  max-width:660px;background:linear-gradient(160deg,var(--surface),var(--surface-2));
+  border:1px solid var(--border-strong);border-radius:18px;padding:34px;
+  box-shadow:var(--shadow),0 0 60px color-mix(in srgb,var(--accent) 12%,transparent);
+  text-align:center;position:relative;backdrop-filter:blur(20px);overflow:hidden;
+}
+.offline-card::before{content:"";position:absolute;top:0;left:0;right:0;height:2px;background:var(--grad)}
+.offline-card .off-ico{width:54px;height:54px;border:0;border-radius:15px;background:var(--grad);color:var(--on-accent);display:inline-flex;align-items:center;justify-content:center;margin-bottom:16px;box-shadow:0 8px 28px var(--accent-glow)}
+.offline-card .off-ico .ico{width:25px;height:25px}
+.offline-card h2{font-size:19px;margin-bottom:9px}
+.offline-card p{color:var(--dim);font-size:13px;line-height:1.75}
+.offline-actions{display:flex;gap:10px;justify-content:center;margin:20px 0 22px;flex-wrap:wrap}
+.offline-tips{text-align:left;background:var(--surface-2);border:1px solid var(--border);border-left:2px solid var(--accent);border-radius:var(--radius-sm);padding:14px;font-size:12px;color:var(--dim);line-height:1.9}
+.offline-tips b{color:var(--text)}
+
+/* ---------- 32×8 点阵屏预览 ---------- */
+.screen-wrap{
+  background:radial-gradient(125% 105% at 50% 0%,#111e3c,#03060f 76%);
+  border:1px solid var(--border-strong);border-radius:var(--radius);padding:26px;
+  display:flex;justify-content:center;overflow:auto;
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.03),inset 0 0 60px rgba(0,0,0,.85),0 0 34px var(--accent-glow);
+}
+.screen-grid{display:grid;gap:2px;background:#03060d;padding:12px;border:1px solid rgba(120,170,255,.2);border-radius:10px;box-shadow:0 0 34px rgba(0,0,0,.8),inset 0 0 22px rgba(0,0,0,.9)}
+.screen-px{width:11px;height:11px;border-radius:50%;background:#080d18;box-shadow:inset 0 0 0 1px rgba(255,255,255,.04)}
+.screen-foot{display:flex;justify-content:space-between;gap:10px;margin-top:10px;flex-wrap:wrap}
+
+/* ---------- 列表 / 表格 ---------- */
+.order-list{display:flex;flex-direction:column;gap:7px}
+.order-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2);cursor:pointer;transition:border-color .18s,background .18s,box-shadow .18s}
+.order-item:hover{border-color:var(--accent);box-shadow:0 0 18px var(--accent-glow)}
+.order-item.is-selected{border-color:var(--accent);background:var(--accent-soft);box-shadow:inset 2px 0 0 var(--accent),0 0 22px var(--accent-glow)}
+.order-item.is-disabled{opacity:.55}
+.order-idx{width:23px;height:23px;border:1px solid var(--border-strong);border-radius:var(--radius-xs);background:var(--surface-3);display:grid;place-items:center;font-family:var(--mono);font-size:10.5px;color:var(--dim);flex:none}
+.order-meta{flex:1;min-width:0}
+.order-meta .nm{font-weight:700;font-size:12.5px;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.order-meta .ds{font-size:11px;color:var(--faint);font-family:var(--mono);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.order-move{display:flex;gap:4px}
+.order-move .btn{padding:3px 8px;font-size:13px;line-height:1.2}
+.mini-switch{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dim);white-space:nowrap;cursor:pointer}
+.icon-list{display:flex;flex-direction:column;gap:7px}
+.icon-row{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2)}
+.icon-row .glyph{width:28px;height:28px;border:1px solid var(--border-strong);border-radius:var(--radius-xs);background:var(--accent-soft);display:grid;place-items:center;color:var(--accent);flex:none;box-shadow:0 0 14px var(--accent-glow)}
+.icon-row .nm{font-weight:600;font-size:12.5px;font-family:var(--mono);word-break:break-all}
+.icon-row .ds{font-size:11px;color:var(--faint);margin-top:1px}
+.icon-row .spacer{flex:1}
+.wi-row{display:grid;grid-template-columns:minmax(150px,1.1fr) minmax(160px,1.3fr) auto 90px;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)}
+.wi-row:last-child{border-bottom:0}
+.wi-label{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:12.5px}
+.wi-label code{font-size:11px}
+.wi-dot{width:9px;height:9px;border-radius:2px;flex:none;box-shadow:0 0 8px currentColor}
+.wi-state{font:600 11px/1.4 var(--mono);color:var(--ok)}
+.setting-row{display:grid;grid-template-columns:minmax(160px,1fr) 190px auto;gap:12px;align-items:center;padding:11px 0;border-bottom:1px solid var(--border)}
+.setting-row:last-child{border-bottom:0}
+.setting-row .sk{font-weight:600;font-size:12.5px}
+.setting-row .sk code{font-size:11px;font-weight:400;display:block;margin-top:2px;width:fit-content}
+.setting-row .sr{display:flex;gap:8px;align-items:center}
+.setting-row .sr input[type=text]{font-family:var(--mono);font-size:12px}
+.table{width:100%;border-collapse:collapse;font-size:12.5px}
+.table th,.table td{text-align:left;padding:9px 11px;border-bottom:1px solid var(--border)}
+.table th{color:var(--dim);font:600 10.5px/1.4 var(--mono);text-transform:uppercase;letter-spacing:.08em;background:var(--surface-2)}
+.table tr:last-child td{border-bottom:0}
+.table code{font-size:11.5px}
+details{margin-top:12px}
+summary{cursor:pointer;font:600 11.5px/1.4 var(--mono);color:var(--accent);padding:4px 0;list-style:none;display:flex;align-items:center;gap:6px}
+summary::-webkit-details-marker{display:none}
+summary::before{content:"▸";transition:transform .15s;display:inline-block}
+details[open] summary::before{transform:rotate(90deg)}
+pre{background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;overflow:auto;max-height:320px;line-height:1.5;color:var(--dim);white-space:pre-wrap;word-break:break-all}
+.savebar{position:static;display:flex;justify-content:space-between;align-items:center;gap:16px;background:var(--surface);backdrop-filter:blur(14px);border:1px solid var(--border-strong);border-radius:var(--radius);padding:12px 16px;box-shadow:var(--shadow-sm);flex-wrap:wrap}
+.savebar strong{font:700 12.5px/1.4 var(--mono)}
+.savebar.dirty{position:sticky;bottom:14px;z-index:12;border-color:var(--accent);background:color-mix(in srgb,var(--accent-soft) 65%,var(--surface));box-shadow:0 10px 36px rgba(0,0,0,.4),0 0 26px var(--accent-glow)}
+.log{background:#040814;color:#c8d8f0;border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:12px;font-family:var(--mono);font-size:11.5px;line-height:1.65;max-height:250px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+.log .ok{color:#4ade80}.log .bad{color:#f87171}.log .dim{color:#768498}
+
+/* ---------- toast ---------- */
+#toasts{position:fixed;right:18px;bottom:18px;z-index:100;display:flex;flex-direction:column;gap:8px;max-width:min(420px,calc(100vw - 36px))}
+.toast{display:flex;gap:10px;align-items:flex-start;background:color-mix(in srgb,var(--surface) 92%,transparent);backdrop-filter:blur(16px);border:1px solid var(--border-strong);border-left:3px solid var(--accent);border-radius:var(--radius-sm);padding:11px 13px;box-shadow:var(--shadow),0 0 22px var(--accent-glow);font-size:12.5px;line-height:1.5;animation:slidein .22s ease}
+.toast.ok{border-left-color:var(--ok)}.toast.error{border-left-color:var(--danger)}.toast.warn{border-left-color:var(--warn)}
+.toast .ico{margin-top:2px;flex:none;color:var(--accent)}
+.toast.ok .ico{color:var(--ok)}.toast.error .ico{color:var(--danger)}.toast.warn .ico{color:var(--warn)}
+.toast .tx{flex:1;word-break:break-word}
+.toast button{border:0;background:transparent;color:var(--faint);cursor:pointer;padding:0;font-size:15px;line-height:1}
+@keyframes slidein{from{opacity:0;transform:translateX(18px)}to{opacity:1;transform:none}}
+
+@media(max-width:1080px){
+  .shell{grid-template-columns:1fr;gap:16px;padding-top:16px}
+  .sidebar{position:static;flex-direction:row;overflow-x:auto;gap:5px;padding:0 0 8px;border-bottom:1px solid var(--border);scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
+  .sidebar::-webkit-scrollbar{height:4px}
+  .sidebar::-webkit-scrollbar-thumb{background:var(--border-strong);border-radius:999px}
+  .sidebar::-webkit-scrollbar-track{background:transparent}
+  .nav-label,.side-card,.nav-item::before,.nav-badge{display:none}
+  .nav-item{width:auto;white-space:nowrap;flex:none;padding:8px 12px}
+  .connect{min-width:0;flex:1 1 100%}
+  .readout{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .readout>div:nth-child(3){border-right:0}
+  .readout>div:nth-child(-n+3){border-bottom:1px solid var(--border)}
+}
+@media(max-width:760px){
+  .topbar-inner{padding:10px 14px;gap:12px}
+  .shell{padding:14px 14px 70px}
+  .conn-opts{padding:6px 14px;gap:12px}
+  .conn-opts .hint{display:none}
+  .conn-field.token{width:100%}
+  .field{grid-template-columns:1fr;gap:5px;align-items:start}
+  .field>label:first-child .hint{display:inline;margin-left:6px}
+  .field>p.hint,.field>.hint{grid-column:1}
+  .savebar,.savebar.dirty{position:static;bottom:auto;box-shadow:var(--shadow-sm)}
+  .brand{min-width:0}
+  .cols-2,.cols-3{grid-template-columns:1fr}
+  .card{padding:15px}
+  .top-actions{margin-left:auto}
+  .status{font-size:10.5px}
+  .readout{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .readout>div:nth-child(3){border-right:1px solid var(--border)}
+  .readout>div:nth-child(2n){border-right:0}
+  .wi-row{grid-template-columns:1fr;gap:6px}
+  .wi-state{text-align:right}
+  .setting-row{grid-template-columns:1fr;gap:7px}
+  .screen-px{width:8px;height:8px}
+  .screen-wrap{padding:14px}
+  .offline-card{padding:24px 18px}
+}
+@media(max-width:480px){
+  .accent-picker{padding:4px 6px;gap:5px}
+  .ap-dot{width:12px;height:12px}
+  .brand-sub{display:none}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+  body::before{display:none}
+}
+</style>
+</head>
+<body>
+
+<svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 22h8M12 18v4"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H7a4 4 0 0 1-.4-8 6 6 0 0 1 11.6 1.6A3.8 3.8 0 0 1 17.5 19Z"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></symbol>
+  <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v12h14V8M10 12h4"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8M21 3v5h-5"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1-1"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4m0 0L8 8m4-4 4 4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h12l2 2v16H5zM8 3v6h8V3M8 14h8v7H8z"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.2A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.1 3.9M6.2 6.2A17 17 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 4-.8"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9 2.5 18a2 2 0 0 0 1.7 3h15.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v12m0 0-4-4m4 4 4-4M4 18v2h16v-2"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h6M14 7h6M4 17h10M18 17h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 0-4H12a2 2 0 0 1 0-4h6a3 3 0 0 0 3-3 7 7 0 0 0-9-7Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="15" cy="7.5" r="1"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2 8.8a16 16 0 0 1 20 0M5.5 12.5a11 11 0 0 1 13 0M9 16.2a6 6 0 0 1 6 0M12 20h.01"/></symbol>
+</svg>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div><div class="brand-title">Cuckoo 配置台</div><div class="brand-sub">HTTP API v1 · 32×8 Matrix</div></div>
+    </div>
+    <div class="connect">
+      <div class="conn-field host">
+        <label for="host">设备地址 <span class="hint">局域网 IP / mDNS，可带端口</span></label>
+        <input id="host" type="text" spellcheck="false" autocomplete="off" placeholder="192.168.1.42 或 NeoClock_a1b2c3.local">
+      </div>
+      <div class="conn-field token">
+        <label for="token">API 令牌 <span class="hint">可选</span></label>
+        <div class="input-wrap">
+          <input id="token" type="password" spellcheck="false" autocomplete="off" placeholder="X-Auth-Token">
+          <button id="toggleToken" type="button" aria-label="显示或隐藏令牌" title="显示 / 隐藏"><svg class="ico"><use href="#i-eye"/></svg></button>
+        </div>
+      </div>
+      <button id="connectBtn" class="btn btn-primary" type="button"><svg class="ico"><use href="#i-link"/></svg>连接设备</button>
+    </div>
+    <div class="top-actions">
+      <div id="connStatus" class="status" data-kind="idle" role="status" aria-live="polite"><span class="dot"></span><span id="connText">未连接</span></div>
+      <button id="refreshAllBtn" class="icon-btn" type="button" aria-label="重新读取全部端点" title="刷新全部"><svg class="ico"><use href="#i-refresh"/></svg></button>
+      <div class="accent-picker" role="group" aria-label="霓虹配色">
+        <button class="ap-dot ap-cyan" type="button" data-accent="cyan" aria-label="青蓝配色" aria-pressed="true" title="青蓝"></button>
+        <button class="ap-dot ap-violet" type="button" data-accent="violet" aria-label="电紫配色" aria-pressed="false" title="电紫"></button>
+        <button class="ap-dot ap-magenta" type="button" data-accent="magenta" aria-label="品红配色" aria-pressed="false" title="品红"></button>
+        <button class="ap-dot ap-amber" type="button" data-accent="amber" aria-label="琥珀配色" aria-pressed="false" title="琥珀"></button>
+      </div>
+      <button id="themeBtn" class="icon-btn" type="button" aria-label="切换浅色 / 深色主题" title="切换主题"><svg class="ico"><use href="#i-moon"/></svg></button>
+    </div>
+  </div>
+  <div class="conn-opts">
+    <span class="channel-chip" id="channelChip">浏览器直连</span>
+    <label><input type="checkbox" id="rememberHost" checked> 记住地址</label>
+    <label><input type="checkbox" id="rememberToken"> 记住令牌（仅存本机浏览器）</label>
+    <span class="hint" id="channelHint">跨域被拦截时改用本地代理</span>
+  </div>
+</header>
+
+<div class="shell">
+  <nav class="sidebar" aria-label="配置分组">
+    <div class="nav-label">配置分组</div>
+    <button class="nav-item" data-view="display" aria-current="page" type="button"><svg class="ico"><use href="#i-monitor"/></svg>显示<span class="nav-badge" id="badgeDisplay"></span></button>
+    <button class="nav-item" data-view="apps" type="button"><svg class="ico"><use href="#i-layers"/></svg>应用<span class="nav-badge" id="badgeApps"></span></button>
+    <button class="nav-item" data-view="weather" type="button"><svg class="ico"><use href="#i-cloud"/></svg>天气<span class="nav-badge" id="badgeWeather"></span></button>
+    <button class="nav-item" data-view="icons" type="button"><svg class="ico"><use href="#i-image"/></svg>图标<span class="nav-badge" id="badgeIcons"></span></button>
+    <button class="nav-item" data-view="notifications" type="button"><svg class="ico"><use href="#i-bell"/></svg>通知<span class="nav-badge" id="badgeNotification"></span></button>
+    <button class="nav-item" data-view="system" type="button"><svg class="ico"><use href="#i-shield"/></svg>系统</button>
+    <button class="nav-item" data-view="backup" type="button"><svg class="ico"><use href="#i-archive"/></svg>备份还原</button>
+    <div class="side-card" id="sideCard">
+      <div class="side-title">当前设备</div>
+      <div id="sideDevice"><div class="side-row"><span>状态</span><b>未连接</b></div></div>
+    </div>
+  </nav>
+
+  <main>
+    <!-- 未连接空态 -->
+    <div id="offlineView" class="offline">
+      <div class="offline-card">
+        <div class="off-ico"><svg class="ico"><use href="#i-link"/></svg></div>
+        <h2>尚未连接设备</h2>
+        <p>在上方填入时钟的局域网 IP（如 <code>192.168.1.42</code>，可带端口）或 mDNS 名 <code>NeoClock_xxxxxx.local</code>，若已开启鉴权再填 API 令牌，然后点击「连接设备」。</p>
+        <div class="offline-actions">
+          <button id="offlineConnect" class="btn btn-primary" type="button"><svg class="ico"><use href="#i-link"/></svg>连接设备</button>
+        </div>
+        <div class="offline-tips">
+          <b>遇到跨域 / Private Network 拦截？用本地代理打开本页</b><br>
+          · 在 <code>tools/config</code> 目录执行 <code>node serve.js</code>，再打开 <code>http://127.0.0.1:8080</code>；终端也会打印本机局域网 IP，可用手机在同一 WiFi 下访问。<br>
+          · 代理模式下浏览器只与本机同源通信，由服务端把 <code>/api/v1/*</code> 转发到上方填写的设备 IP，CORS 与私有网络预检都不再经过浏览器；令牌与图标二进制上传原样透传。<br>
+          · 支持 <code>?device=192.168.1.42&amp;token=xxx</code> 预填，或 <code>node serve.js --device 192.168.1.42</code> 设置默认设备。<br>
+          <b>连接前须知</b><br>
+          · Base URL：<code>http://&lt;host&gt;/api/v1</code>，端口 80；令牌通过 <code>X-Auth-Token</code> 发送（8..32 字符），忘记令牌只能恢复出厂。<br>
+          · 页面按 <code>GET /capabilities</code> 决定可选值；修改类请求只提交变更字段，<code>PATCH /display</code> 与天气图标绑定是逐字段应用、无事务。
+        </div>
+      </div>
+    </div>
+
+    <div id="viewsWrap" hidden>
+
+      <!-- 全局设备读数条：所有视图共用 -->
+      <div class="readout" id="readout" aria-label="设备实时状态">
+        <div><div class="rk">CURRENT APP</div><div class="rv hot" id="roApp">—</div></div>
+        <div><div class="rk">BRIGHTNESS</div><div class="rv" id="roBright">—</div></div>
+        <div><div class="rk">PANEL</div><div class="rv" id="roPower">—</div></div>
+        <div><div class="rk">WEATHER</div><div class="rv" id="roWeather">—</div></div>
+        <div><div class="rk">NOTICE</div><div class="rv" id="roNotice">—</div></div>
+        <div><div class="rk">FIRMWARE</div><div class="rv" id="roFw">—</div></div>
+      </div>
+
+      <!-- ============ 显示 ============ -->
+      <section class="view" id="view-display" hidden>
+        <div class="view-head">
+          <div><h1><span class="sec-no">01</span>显示设置</h1><p>GET / PATCH <code>/api/v1/display</code> · 只提交与设备不同的字段，避免逐字段无事务带来的半途生效</p></div>
+          <div class="head-actions"><button id="reloadDisplay" class="btn" type="button"><svg class="ico"><use href="#i-refresh"/></svg>重新读取</button></div>
+        </div>
+        <section class="card">
+          <div class="card-head">
+            <div><h2>屏幕实时预览</h2><p class="sub">GET /api/v1/display/screen · 行优先 0xRRGGBB 像素</p></div>
+            <div class="btn-row"><button id="screenRefresh" class="btn btn-sm" type="button"><svg class="ico"><use href="#i-refresh"/></svg>刷新一帧</button><label class="switch-label"><span class="switch"><input type="checkbox" id="screenAuto"><span></span></span>自动 1s</label></div>
+          </div>
+          <div class="screen-wrap"><div id="screenGrid" class="screen-grid"></div></div>
+          <div class="screen-foot"><span class="hint" id="screenMeta">未读取帧缓冲</span><span class="hint">关屏（power=false）时每帧清屏，HTTP 服务仍正常</span></div>
+        </section>
+        <div class="cols-2">
+          <section class="card">
+            <div class="card-head"><h2>基本显示</h2><svg class="ico" style="color:var(--faint)"><use href="#i-sliders"/></svg></div>
+            <div class="field"><label for="cfgPower">面板电源</label><label class="switch-label"><span class="switch"><input type="checkbox" id="cfgPower"><span></span></span><span id="cfgPowerText">开启</span></label></div>
+            <div class="field"><label for="cfgBrightness">用户亮度 <span class="hint">0..255，默认 64</span></label><div class="range-row"><input type="range" id="cfgBrightness" min="0" max="255" step="1" data-num="cfgBrightnessNum"><input type="number" id="cfgBrightnessNum" min="0" max="255" step="1" aria-label="亮度数值"></div></div>
+            <div class="field"><label for="cfgGamma">Gamma 曲线 <span class="hint">0.5..4.0，默认 2.2；1.0 = 关闭曲线</span></label><div class="range-row"><input type="range" id="cfgGamma" min="0.5" max="4" step="0.1" data-num="cfgGammaNum"><input type="number" id="cfgGammaNum" min="0.5" max="4" step="0.1" aria-label="Gamma 数值"></div></div>
+            <div class="field"><label for="cfgTextColorHex">全局文字颜色 <span class="hint">#RRGGBB</span></label><div class="color-row"><input type="color" id="cfgTextColor" value="#FFFFFF" aria-label="选择文字颜色"><input type="text" id="cfgTextColorHex" class="mono" value="#FFFFFF" spellcheck="false"></div><p class="hint">只有 Time 回落到全局色；Date / Weather / Counter 用各自的应用设置</p></div>
+          </section>
+          <section class="card">
+            <div class="card-head"><h2>轮换与过渡</h2><svg class="ico" style="color:var(--faint)"><use href="#i-layers"/></svg></div>
+            <div class="field"><label for="cfgAppDuration">全局轮换间隔 appDurationMs <span class="hint">0 = 不自动轮换；或 ≥1000</span></label><input type="number" id="cfgAppDuration" min="0" step="500" placeholder="7000"></div>
+            <div class="field"><label for="cfgTransition">过渡效果 transition</label><select id="cfgTransition"></select></div>
+            <div class="field"><label for="cfgTransitionDir">过渡方向 <span class="hint">只影响方向敏感的效果</span></label><select id="cfgTransitionDir"><option value="normal">normal</option><option value="reverse">reverse</option></select></div>
+            <div class="field"><label for="cfgTransitionDuration">过渡时长 transitionDurationMs <span class="hint">0..3000，0 = 硬切</span></label><input type="number" id="cfgTransitionDuration" min="0" max="3000" step="50"></div>
+          </section>
+          <section class="card">
+            <div class="card-head"><h2>时间与日期</h2><svg class="ico" style="color:var(--faint)"><use href="#i-clock"/></svg></div>
+            <div class="field"><label for="cfgTimeFormat">时间格式 timeFormat</label><select id="cfgTimeFormat"></select><p class="hint">24h / 12h 分别是 HH:mm / h:mmA 的别名</p></div>
+            <div class="field"><label for="cfgDateFormat">日期格式 dateFormat</label><select id="cfgDateFormat"></select></div>
+            <div class="field"><label for="cfgShowWeekday">日期页星期条</label><label class="switch-label"><span class="switch"><input type="checkbox" id="cfgShowWeekday"><span></span></span>显示底部 7 点星期条</label></div>
+          </section>
+          <section class="card">
+            <div class="card-head"><h2>夜间调光</h2><svg class="ico" style="color:var(--faint)"><use href="#i-moon"/></svg></div>
+            <div class="field"><label for="cfgNightMode">夜间模式</label><label class="switch-label"><span class="switch"><input type="checkbox" id="cfgNightMode"><span></span></span>启用自动降亮</label></div>
+            <div class="row">
+              <div class="field" style="flex:1"><label for="cfgNightBrightness">夜间亮度</label><input type="number" id="cfgNightBrightness" min="0" max="255" step="1"></div>
+              <div class="field" style="flex:1"><label for="cfgNightStart">起点（含）</label><input type="number" id="cfgNightStart" min="0" max="23" step="1"></div>
+              <div class="field" style="flex:1"><label for="cfgNightEnd">终点（不含）</label><input type="number" id="cfgNightEnd" min="0" max="23" step="1"></div>
+            </div>
+            <div class="alert info"><svg class="ico"><use href="#i-info"/></svg><span>区间 <code>[start, end)</code>，<code>start &gt; end</code> 表示跨零点，如 23→7 = 23:00–06:59。未同步 NTP 时不做夜间降亮。</span></div>
+          </section>
+        </div>
+        <section class="card" style="margin-top:16px">
+          <div class="card-head"><h2>只读状态</h2><span class="hint">GET /api/v1/display</span></div>
+          <div id="displayReadonly" class="kv"></div>
+          <details><summary>transitionEffects（数组顺序即内部 ID）</summary><pre id="transitionEffectsJson"></pre></details>
+        </section>
+        <div class="savebar" id="displaySaveBar">
+          <div><strong id="displayDirtyText">没有待保存的更改</strong><p class="sub">PATCH /api/v1/display 逐字段应用、没有事务：若第 3 个字段校验失败，前两个已生效。这里提交前会先做完整的前端校验。</p></div>
+          <div class="btn-row"><button id="displayRevert" class="btn" type="button">撤销更改</button><button id="displaySave" class="btn btn-primary" type="button"><svg class="ico"><use href="#i-save"/></svg>保存更改</button></div>
+        </div>
+      </section>
+
+      <!-- ============ 应用 ============ -->
+      <section class="view" id="view-apps" hidden>
+        <div class="view-head">
+          <div><h1><span class="sec-no">02</span>应用管理</h1><p>槽位配置模型：顺序表 / 停用表 / 时长覆盖 / 图标绑定 / 应用设置，五份数据彼此独立</p></div>
+          <div class="head-actions"><button id="reloadApps" class="btn" type="button"><svg class="ico"><use href="#i-refresh"/></svg>重新读取</button></div>
+        </div>
+        <section class="card">
+          <div class="card-head"><div><h2>当前应用</h2><p class="sub">POST /apps/next · /previous · PUT /apps/active</p></div><span class="pill acc" id="appsEnabledCount">—</span></div>
+          <div class="row" style="justify-content:space-between;margin-bottom:14px">
+            <div><div class="hint">正在显示</div><div style="font-size:24px;font-weight:700;letter-spacing:-.02em" id="nowApp">—</div></div>
+            <div class="btn-row"><button id="prevApp" class="btn" type="button"><svg class="ico"><use href="#i-up"/></svg>上一个</button><button id="nextApp" class="btn" type="button">下一个<svg class="ico"><use href="#i-down"/></svg></button></div>
+          </div>
+          <div class="row"><select id="activeAppSelect" aria-label="切换到指定应用" style="max-width:240px"></select><label class="switch-label"><span class="switch"><input type="checkbox" id="fastSwitch"><span></span></span>fast 硬切（不播过渡）</label><button id="setActiveApp" class="btn btn-primary" type="button">切换</button><span class="hint">禁用的应用不能被切换（404）</span></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><div><h2>轮换顺序与开关</h2><p class="sub">PUT /api/v1/apps/order · order 部分排序（此处提交完整顺序）、disabled 全量名单</p></div><div class="btn-row"><button id="resetAppOrder" class="btn btn-sm" type="button">放弃更改</button><button id="saveAppOrder" class="btn btn-primary" type="button"><svg class="ico"><use href="#i-save"/></svg>保存顺序与开关</button></div></div>
+          <div id="appOrderList" class="order-list"></div>
+          <div class="alert warn"><svg class="ico"><use href="#i-alert"/></svg><span>不允许全部停用（<code>enabledCount</code> 恒 ≥ 1）；禁用的应用保留位置与图标绑定，重新启用后一切照旧。点击条目可选中该应用，在下方配置它的图标、时长与颜色。</span></div>
+          <div id="orderDirtyText" class="hint" style="margin-top:8px"></div>
+        </section>
+        <div class="cols-2" style="margin-top:16px">
+          <section class="card">
+            <div class="card-head"><h2>应用图标绑定</h2><span class="pill" id="selAppName">未选中</span></div>
+            <div id="appIconBody"></div>
+            <div id="appEnabledRow" style="margin-top:16px;padding-top:14px;border-top:1px dashed var(--border)"></div>
+          </section>
+          <section class="card">
+            <div class="card-head"><h2>单独显示时长</h2><span class="hint">PUT /apps/{name}/duration</span></div>
+            <div class="field"><label for="appDuration">durationMs <span class="hint">1000..60000；留空 / 0 = 清除覆盖，跟随全局</span></label><input type="number" id="appDuration" min="0" max="60000" step="500" placeholder="跟随全局"></div>
+            <div class="btn-row"><button id="saveAppDuration" class="btn btn-primary btn-sm" type="button">保存时长</button><button id="clearAppDuration" class="btn btn-sm" type="button">清除覆盖</button></div>
+            <div class="alert info"><svg class="ico"><use href="#i-info"/></svg><span>优先级：当前槽位覆盖 → 全局 <code>appDurationMs</code>。全局为 0（不自动轮换）时单应用时长不生效，但手动切页照常可用。</span></div>
+          </section>
+        </div>
+        <section class="card" style="margin-top:16px">
+          <div class="card-head"><div><h2>逐应用颜色设置</h2><p class="sub">GET / PATCH /apps/{name}/settings · 先整体校验再写入，任一键非法则本次全部不生效</p></div><span class="pill" id="settingsAppName">未选中</span></div>
+          <div id="appSettingsBody"></div>
+          <div class="btn-row" style="margin-top:14px"><button id="saveAppSettings" class="btn btn-primary" type="button"><svg class="ico"><use href="#i-save"/></svg>保存颜色设置</button><button id="reloadAppSettings" class="btn" type="button">重新读取</button></div>
+        </section>
+      </section>
+
+      <!-- ============ 天气 ============ -->
+      <section class="view" id="view-weather" hidden>
+        <div class="view-head">
+          <div><h1><span class="sec-no">03</span>天气应用</h1><p>左侧 8×8 图标 + 右侧 24px 文字；数据来自 Open-Meteo 自动拉取或 API 手动推送</p></div>
+          <div class="head-actions"><button id="reloadWeather" class="btn" type="button"><svg class="ico"><use href="#i-refresh"/></svg>重新读取</button></div>
+        </div>
+        <section class="card"><div class="card-head"><h2>天气数据与拉取诊断</h2><span class="hint">GET /api/v1/apps/Weather</span></div><div id="weatherState" class="kv"></div></section>
+        <div class="cols-2" style="margin-top:16px">
+          <section class="card">
+            <div class="card-head"><h2>自动拉取配置</h2><span class="hint">PUT /Weather/config</span></div>
+            <div class="row">
+              <div class="field" style="flex:1"><label for="wLat">纬度 lat</label><input type="number" id="wLat" step="0.0001" min="-90" max="90" placeholder="39.9042"></div>
+              <div class="field" style="flex:1"><label for="wLon">经度 lon</label><input type="number" id="wLon" step="0.0001" min="-180" max="180" placeholder="116.4074"></div>
+            </div>
+            <div class="field"><label for="wInterval">拉取周期 intervalMin <span class="hint">1..180 分钟，默认 10</span></label><input type="number" id="wInterval" min="1" max="180" step="1"></div>
+            <div class="field"><label for="wAuto">自动拉取</label><label class="switch-label"><span class="switch"><input type="checkbox" id="wAuto"><span></span></span>打开后立刻排一次拉取</label></div>
+            <div class="btn-row"><button id="saveWeatherConfig" class="btn btn-primary btn-sm" type="button">保存配置</button><button id="refreshWeatherNow" class="btn btn-sm" type="button"><svg class="ico"><use href="#i-refresh"/></svg>立即拉取</button></div>
+            <div class="alert info"><svg class="ico"><use href="#i-info"/></svg><span>经纬度必须成对出现；<code>(0,0)</code> 视为未配置不会拉取。拉取失败后 60s 重试，不等完整周期。<code>refresh</code> 是异步的，请回到本页刷新看 <code>updatedAgoSec</code> / <code>lastFetchOk</code>。</span></div>
+          </section>
+          <section class="card">
+            <div class="card-head"><h2>手动推送数据</h2><span class="hint">PUT /Weather/data</span></div>
+            <div class="row">
+              <div class="field" style="flex:1"><label for="wTemp">温度 ℃</label><input type="number" id="wTemp" step="0.1" placeholder="12.5"></div>
+              <div class="field" style="flex:1"><label for="wCode">WMO 码</label><input type="number" id="wCode" min="0" max="99" step="1" placeholder="61"></div>
+            </div>
+            <div class="field"><label for="wText">自定义文字 text <span class="hint">≤48 UTF-8 字节，给了它完全接管文字</span></label><textarea id="wText" rows="2" placeholder="RAIN 12C"></textarea><div class="hint" id="wTextBytes">0 / 48 字节 · 显式传空串 "" 可清掉自定义文字</div></div>
+            <div class="btn-row"><button id="pushWeatherData" class="btn btn-primary btn-sm" type="button">推送数据</button><button id="clearWeatherText" class="btn btn-sm" type="button">清空自定义文字</button></div>
+            <p class="hint" style="margin-top:10px">三个字段至少给一个；推送不改经纬度与自动拉取配置，下一次自动拉取成功会覆盖它。</p>
+          </section>
+        </div>
+        <section class="card" style="margin-top:16px">
+          <div class="card-head"><div><h2>按天气类型绑定图标</h2><p class="sub">PUT /api/v1/apps/Weather/icons · 逐项应用、无事务，这里按变更项逐个提交并汇总结果</p></div><button id="saveAllWeatherIcons" class="btn btn-primary" type="button"><svg class="ico"><use href="#i-save"/></svg>保存全部变更</button></div>
+          <div id="weatherIconRows"></div>
+        </section>
+        <details class="card">
+          <summary>WMO 天气码 → 类型映射（未列出的码一律按 cloud 处理）</summary>
+          <table class="table" style="margin-top:12px"><thead><tr><th>类型</th><th>显示词</th><th>出厂色</th><th>WMO 码</th></tr></thead><tbody id="wmoTable"></tbody></table>
+        </details>
+      </section>
+
+      <!-- ============ 图标 ============ -->
+      <section class="view" id="view-icons" hidden>
+        <div class="view-head">
+          <div><h1><span class="sec-no">04</span>图标库</h1><p>NCI2（RGB565）原始字节流；绑定只存名字，上传与解绑互不影响</p></div>
+          <div class="head-actions"><button id="reloadIcons" class="btn" type="button"><svg class="ico"><use href="#i-refresh"/></svg>刷新图标库</button></div>
+        </div>
+        <section class="card">
+          <div class="card-head"><div><h2>上传图标</h2><p class="sub">PUT /api/v1/icons/{name} · Content-Type: application/octet-stream</p></div><span class="pill" id="iconMaxHint">≤ 32768 字节</span></div>
+          <div class="cols-2" style="gap:14px">
+            <div>
+              <div class="field"><label for="iconFile">选择 .nci 文件</label><input type="file" id="iconFile" accept=".nci,.bin,application/octet-stream"></div>
+              <div class="field"><label for="iconUploadName">图标名 <span class="hint">1..31 字符，仅 A-Z a-z 0-9 _ -，不带后缀</span></label><input type="text" id="iconUploadName" spellcheck="false" placeholder="fox_boot"></div>
+            </div>
+            <div><div class="hint" style="margin-bottom:8px">NCI2 头部预检（上传前本地校验，失败不消耗设备流量）</div><div id="nciInfo" class="log" style="min-height:96px">尚未选择文件</div></div>
+          </div>
+          <div class="btn-row" style="margin-top:12px"><button id="uploadIconBtn" class="btn btn-primary" type="button"><svg class="ico"><use href="#i-upload"/></svg>上传到设备</button><span class="hint">同名上传 = 覆盖内容，绑定关系不变；校验在收完整个文件后一次性完成</span></div>
+        </section>
+        <div class="cols-2">
+          <section class="card"><div class="card-head"><h2>内置图标</h2><span class="pill" id="builtinCount">0</span></div><div id="builtinList" class="icon-list"></div><p class="hint" style="margin-top:10px">烧在 PROGMEM，删不掉；7 个 weather_* 可作为天气绑定的默认值。</p></section>
+          <section class="card"><div class="card-head"><h2>已上传图标</h2><span class="pill" id="storedCount">0</span></div><div id="storedList" class="icon-list"></div><div class="alert warn" style="margin-bottom:0"><svg class="ico"><use href="#i-alert"/></svg><span>删除会自动解绑：绑定了该图标的 app 立即回到 <code>defaultIcon</code>，天气绑定也会清除，不会留下解析不到的名字。</span></div></section>
+        </div>
+      </section>
+
+      <!-- ============ 通知 ============ -->
+      <section class="view" id="view-notifications" hidden>
+        <div class="view-head">
+          <div><h1><span class="sec-no">05</span>滚动通知</h1><p>覆盖层优先级高于应用内容，不打断应用轮换</p></div>
+          <div class="head-actions"><button id="reloadNotification" class="btn" type="button"><svg class="ico"><use href="#i-refresh"/></svg>刷新状态</button></div>
+        </div>
+        <div class="cols-2">
+          <section class="card"><div class="card-head"><h2>当前通知</h2><span class="hint">GET /notifications</span></div><div id="notificationState" class="kv"></div><div class="btn-row" style="margin-top:14px"><button id="dismissNotification" class="btn btn-danger" type="button"><svg class="ico"><use href="#i-x"/></svg>关闭当前通知</button><span class="hint">DELETE /notifications/active 幂等，没有活动通知也返回成功</span></div></section>
+          <section class="card">
+            <div class="card-head"><h2>发送通知</h2><span class="hint">POST /notifications</span></div>
+            <div class="field"><label for="ntText">通知文字 text <span class="hint">必填，1..160 UTF-8 字节</span></label><textarea id="ntText" rows="2" placeholder="今天有雨"></textarea><div class="hint" id="ntTextBytes">0 / 160 字节</div></div>
+            <div class="field"><label for="ntName">名称 name <span class="hint">仅回读用</span></label><input type="text" id="ntName" placeholder="天气"></div>
+            <div class="row">
+              <div class="field" style="flex:1"><label for="ntDuration">显示时长 ms</label><input type="number" id="ntDuration" min="0" max="600000" step="500" value="5000"></div>
+              <div class="field" style="flex:1"><label for="ntColorHex">文字颜色</label><div class="color-row"><input type="color" id="ntColor" value="#FFFFFF" aria-label="通知颜色"><input type="text" id="ntColorHex" class="mono" value="#FFFFFF" spellcheck="false"></div></div>
+            </div>
+            <div class="field"><label for="ntHold">常驻</label><label class="switch-label"><span class="switch"><input type="checkbox" id="ntHold"><span></span></span>hold = 一直显示直到 DELETE，忽略 durationMs</label></div>
+            <button id="sendNotification" class="btn btn-primary" type="button"><svg class="ico"><use href="#i-bell"/></svg>发送通知</button>
+          </section>
+        </div>
+        <section class="card" style="margin-top:16px"><h2 style="margin-bottom:10px">物理按键与通知优先级</h2><table class="table"><thead><tr><th>优先级</th><th>条件</th><th>行为</th></tr></thead><tbody><tr><td>1</td><td>有滚动通知</td><td>Select 短按 = 关掉通知（其余键继续往下走）</td></tr><tr><td>2</td><td>关屏态 power=false</td><td>只认 Select（短按开屏、长按开屏并回 Time）</td></tr><tr><td>3</td><td>当前应用消费按键</td><td>Counter：左右短按 ±1、长按 ±10，不切页</td></tr><tr><td>4</td><td>全局默认</td><td>Left/Right 短按切应用，长按调亮度；Select 短按开关屏</td></tr></tbody></table></section>
+      </section>
+
+      <!-- ============ 系统 ============ -->
+      <section class="view" id="view-system" hidden>
+        <div class="view-head">
+          <div><h1><span class="sec-no">06</span>系统与鉴权</h1><p>GET / PUT <code>/api/v1/system</code> · 能力探测与设备信息</p></div>
+          <div class="head-actions"><button id="reloadSystem" class="btn" type="button"><svg class="ico"><use href="#i-refresh"/></svg>重新读取</button></div>
+        </div>
+        <div class="cols-2">
+          <section class="card"><div class="card-head"><h2>鉴权状态</h2><span class="hint">GET /system</span></div><div id="systemState" class="kv"></div><div class="alert info"><svg class="ico"><use href="#i-info"/></svg><span><code>apiTokenSet</code> 只表示"设置过"，设备不会回显令牌。鉴权开启后所有 <code>/api/v1/*</code> 都要带令牌，也支持 <code>?token=</code> 查询参数。</span></div></section>
+          <section class="card">
+            <div class="card-head"><h2>设置令牌 / 开关鉴权</h2><span class="hint">PUT /system</span></div>
+            <div class="alert danger"><svg class="ico"><use href="#i-alert"/></svg><span><b>修改立刻生效</b>（当前请求本身仍按旧状态判断）。开启鉴权前必须已有令牌；忘记令牌只能恢复出厂 <code>ServerManager::erase()</code>，无 API 可读取。</span></div>
+            <div class="field"><label for="newToken">新令牌 apiToken <span class="hint">8..32 字符，留空表示不改</span></label><input type="text" id="newToken" spellcheck="false" autocomplete="off" placeholder="留空则只改开关"></div>
+            <div class="field"><label for="newAuthEnabled">开启鉴权 apiAuthEnabled</label><label class="switch-label"><span class="switch"><input type="checkbox" id="newAuthEnabled"><span></span></span><span id="newAuthText">关闭</span></label></div>
+            <div class="btn-row"><button id="saveSystem" class="btn btn-primary" type="button"><svg class="ico"><use href="#i-save"/></svg>提交</button><span class="hint">两个字段都可选，至少要有一个</span></div>
+          </section>
+        </div>
+        <section class="card" style="margin-top:16px"><div class="card-head"><h2>设备与固件信息</h2><span class="hint">GET /device · /version · /capabilities</span></div><div id="systemRaw" class="kv"></div><details><summary>查看原始 device JSON</summary><pre id="deviceJson"></pre></details><details><summary>查看原始 capabilities JSON</summary><pre id="capJson"></pre></details></section>
+        <section class="card">
+          <div class="card-head"><div><h2>配网页路由（非 /api）</h2><p class="sub">由 lib/esp-webserver 提供，不受 /api/v1 鉴权保护；文档未声明这些路由带 CORS 头，请在设备自身配网页访问</p></div></div>
+          <table class="table"><thead><tr><th>方法</th><th>路径</th><th>说明</th></tr></thead><tbody>
+            <tr><td>GET</td><td><code>/</code></td><td>配网页面（gzip 内嵌）</td></tr>
+            <tr><td>GET</td><td><code>/scan</code></td><td>扫描附近 WiFi：<code>{"networks":[...]}</code></td></tr>
+            <tr><td>POST</td><td><code>/connect</code></td><td><code>{"ssid","password"}</code> → 保存凭据并重启，<code>200 {"ok":1,"rebootRequired":true}</code>；失败 400 <code>ssid_required</code>。改凭据重启后生效，不做运行时热切换</td></tr>
+            <tr><td>GET</td><td><code>/status</code></td><td>连接状态 state：0 空闲 / 1 连接中 / 2 已连接 / 3 失败（<code>/connect</code> 只产生 3）；重启倒计时内额外返回 <code>rebooting:true</code></td></tr>
+            <tr><td>GET</td><td><code>/restart</code></td><td>重启设备</td></tr>
+            <tr><td>GET</td><td><code>/ipaddress</code></td><td>返回当前 IP</td></tr>
+          </tbody></table>
+          <div class="alert warn" style="margin-bottom:0"><svg class="ico"><use href="#i-alert"/></svg><span><b>恢复出厂</b>：左右键同时按住 3 秒 → 擦掉 WiFi 配置并重启进配网（屏幕先显示 <code>RST</code>）。忘记 API 令牌时也走这条路，<code>ServerManager::erase()</code> 会一并清掉令牌。</span></div>
+        </section>
+      </section>
+
+      <!-- ============ 备份 ============ -->
+      <section class="view" id="view-backup" hidden>
+        <div class="view-head"><div><h1><span class="sec-no">07</span>备份与还原</h1><p>对应文档 §13「全量配置快照」：display / apps / weather / 逐应用设置，一次导出为 JSON</p></div></div>
+        <div class="cols-2">
+          <section class="card">
+            <h2 style="margin-bottom:10px">导出快照</h2>
+            <p class="sub">读取当前设备的全部可读状态（含每个应用的 settings），生成 JSON 文件。快照不含令牌明文，也不含图标二进制文件。</p>
+            <div class="btn-row" style="margin:16px 0"><button id="exportSnapshot" class="btn btn-primary" type="button"><svg class="ico"><use href="#i-download"/></svg>导出 JSON</button><button id="copyCurl" class="btn" type="button"><svg class="ico"><use href="#i-copy"/></svg>复制 curl 还原脚本</button></div>
+            <div class="alert warn"><svg class="ico"><use href="#i-alert"/></svg><span>图标文件是另一层（<code>/ICONS/&lt;name&gt;.nci</code>），不在快照里。还原前请先在「图标」页上传同名文件，否则绑定会返回 <code>404 iconNotFound</code>。</span></div>
+          </section>
+          <section class="card">
+            <h2 style="margin-bottom:10px">还原配置</h2>
+            <p class="sub">按文档推荐顺序应用：图标绑定 → 轮换与停用 → 逐应用时长 → 逐应用设置 → 天气 → display。</p>
+            <div class="field" style="margin-top:14px"><label for="importFile">选择快照 JSON</label><input type="file" id="importFile" accept=".json,application/json"></div>
+            <div id="importPreview" class="hint">尚未选择文件</div>
+            <button id="applySnapshot" class="btn btn-primary" type="button" style="margin-top:12px" disabled>应用快照</button>
+            <div id="importLog" class="log" style="margin-top:12px;display:none"></div>
+          </section>
+        </div>
+        <section class="card" style="margin-top:16px"><h2 style="margin-bottom:10px">快照包含的内容</h2><table class="table"><thead><tr><th>来源</th><th>内容</th><th>还原时的写入端点</th></tr></thead><tbody><tr><td><code>GET /display</code></td><td>16 个可写字段 + 只读状态</td><td><code>PATCH /display</code></td></tr><tr><td><code>GET /apps</code></td><td>顺序、开关、时长覆盖、图标绑定</td><td><code>PUT /apps/order</code>、<code>/duration</code>、<code>/icon</code></td></tr><tr><td><code>GET /apps/{name}/settings</code></td><td>各应用颜色覆盖</td><td><code>PATCH /apps/{name}/settings</code></td></tr><tr><td><code>GET /apps/Weather</code></td><td>经纬度、自动拉取、图标绑定</td><td><code>PUT /Weather/config</code>、<code>/icons</code></td></tr><tr><td><code>GET /icons</code></td><td>图标清单（仅名字，不含字节）</td><td>需手动上传文件</td></tr></tbody></table></section>
+      </section>
+
+    </div><!-- /viewsWrap -->
+  </main>
+</div>
+
+<div id="toasts" role="region" aria-label="操作提示" aria-live="polite"></div>
+
+<script>
+"use strict";
+/* ============================================================
+   Cuckoo 配置台 —— 单文件、零依赖、离线可用
+   契约来源：docs/API.md（设备版本 0.1.0，文档更新 2026-11-08）
+   ============================================================ */
+
+/* ---------------- 基础工具 ---------------- */
+const $ = id => document.getElementById(id);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const deep = o => o == null ? o : JSON.parse(JSON.stringify(o));
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const num = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
+const bytes = s => new TextEncoder().encode(String(s)).length;
+const isInt = v => Number.isInteger(Number(v)) && String(v).trim() !== '';
+const ico = (name, cls = '') => `<svg class="ico ${cls}"><use href="#i-${name}"/></svg>`;
+const emptyHtml = (msg, icon = 'info') => `<div class="empty">${ico(icon)}<span>${esc(msg)}</span></div>`;
+const alertHtml = (kind, msg, icon = kind === 'danger' || kind === 'warn' ? 'alert' : 'info') => `<div class="alert ${kind}">${ico(icon)}<span>${msg}</span></div>`;
+
+function normColor(v) {
+  if (v == null) return null;
+  if (Array.isArray(v) && v.length === 3) return '#' + v.map(x => clamp(Math.round(num(x)), 0, 255).toString(16).padStart(2, '0')).join('').toUpperCase();
+  if (typeof v === 'number') return '#' + (v >>> 0).toString(16).padStart(6, '0').slice(-6).toUpperCase();
+  let s = String(v).trim().replace(/^0x/i, '').replace(/^#/, '');
+  if (/^[0-9a-fA-F]{6}$/.test(s)) return '#' + s.toUpperCase();
+  return null;
+}
+function fmtDuration(ms) {
+  if (ms == null) return '—';
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return s + ' 秒';
+  if (s < 3600) return (s / 60).toFixed(s % 60 ? 1 : 0) + ' 分钟';
+  return (s / 3600).toFixed(1) + ' 小时';
+}
+function fmtUptime(ms) {
+  const s = Math.floor(num(ms) / 1000);
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return (d ? d + '天 ' : '') + (h ? h + '时 ' : '') + m + '分';
+}
+function kvHtml(rows) {
+  return rows.map(r => `<div>${esc(r[0])}</div><div>${r[1] == null ? '<span style="color:var(--faint)">—</span>' : r[1]}</div>`).join('');
+}
+function fillSelect(sel, values, current) {
+  if (!sel) return;
+  const v = Array.isArray(values) ? values : Object.keys(values || {});
+  sel.innerHTML = v.map(x => {
+    const val = Array.isArray(x) ? x[0] : x, label = Array.isArray(x) ? x[1] : x;
+    return `<option value="${esc(val)}"${String(val) === String(current) ? ' selected' : ''}>${esc(label)}</option>`;
+  }).join('');
+  if (current != null && !v.some(x => String(Array.isArray(x) ? x[0] : x) === String(current))) {
+    const o = document.createElement('option'); o.value = current; o.textContent = current + '（设备当前值）'; sel.prepend(o); sel.value = current;
+  }
+}
+function setRange(rangeId, numId, v) {
+  const r = $(rangeId), n = $(numId);
+  if (r) r.value = v;
+  if (n) n.value = v;
+}
+function toast(msg, kind = 'info', ms = 3800) {
+  const el = document.createElement('div');
+  el.className = 'toast ' + kind;
+  const map = { ok: 'check', error: 'alert', warn: 'alert', info: 'info' };
+  el.innerHTML = ico(map[kind] || 'info') + `<div class="tx">${esc(msg)}</div><button type="button" aria-label="关闭">×</button>`;
+  $('toasts').appendChild(el);
+  const kill = () => { el.style.opacity = '0'; el.style.transform = 'translateX(14px)'; setTimeout(() => el.remove(), 200); };
+  el.querySelector('button').onclick = kill;
+  setTimeout(kill, ms);
+}
+const ERROR_HINT = {
+  unauthorized: '令牌缺失或错误：请在顶部填写正确的 API 令牌',
+  notFound: '路由或应用不存在（禁用的应用也不能被切换）',
+  iconNotFound: '图标不存在：请先上传，或改选内置图标',
+  validationFailed: '参数校验失败：请检查字段范围与格式',
+  payloadTooLarge: '图标超过 32 KB 上限',
+  storageError: '设备 LittleFS / NVS 写入失败',
+  invalidJson: '请求体不是合法 JSON 对象',
+  uploadAborted: '上传中途断开'
+};
+class ApiError extends Error {
+  constructor(message, status, code, field) { super(message); this.status = status; this.code = code; this.field = field; }
+}
+async function run(btn, fn, okMsg) {
+  if (btn) { btn.disabled = true; btn.classList.add('is-busy'); }
+  try {
+    const r = await fn();
+    if (okMsg) toast(okMsg, 'ok');
+    return r === undefined ? null : r;
+  } catch (e) {
+    const hint = e && e.code && ERROR_HINT[e.code] ? ' · ' + ERROR_HINT[e.code] : '';
+    toast((e && e.message ? e.message : String(e)) + hint, 'error', 6500);
+    return undefined;
+  } finally {
+    if (btn) { btn.disabled = false; btn.classList.remove('is-busy'); }
+  }
+}
+function setConn(kind, text) {
+  $('connStatus').dataset.kind = kind;
+  $('connText').textContent = text;
+}
+
+/* ---------------- 常量（与 API.md 保持一致） ---------------- */
+const TRANSITIONS_FALLBACK = ['random','slide','dim','zoom','rotate','pixelate','curtain','ripple','blink','reload','fade','cover','uncover','split','blinds','blocks','flash','diamond','wave','rain','melt','interlace','none'];
+const TIME_FORMATS = ['HH:mm','HH:mm:ss','H:mm','h:mmA','h:mm:ssA','24h','12h'];
+const DATE_FORMATS = ['MM-DD','DD.MM','YY-MM-DD','MM/DD'];
+const WEATHER_TYPES = [
+  { key:'sun',      label:'晴',   word:'CLEAR',   color:'#FFB000', codes:'0, 1' },
+  { key:'suncloud', label:'少云', word:'PCLOUDY', color:'#D8C070', codes:'2' },
+  { key:'cloud',    label:'多云', word:'CLOUDY',  color:'#9AA4B0', codes:'3（及所有未列出码）' },
+  { key:'fog',      label:'雾',   word:'FOG',     color:'#7A8288', codes:'45, 48' },
+  { key:'rain',     label:'雨',   word:'RAIN',    color:'#4499FF', codes:'51,53,55,56,57,61,63,65,66,67,80,81,82' },
+  { key:'snow',     label:'雪',   word:'SNOW',    color:'#E8F4FF', codes:'71,73,75,77,85,86' },
+  { key:'storm',    label:'雷',   word:'STORM',   color:'#FFDD33', codes:'95, 96, 99' }
+];
+const APP_SETTINGS = {
+  Time:    [{ key:'textColor', label:'文字颜色', fallback:'跟随全局 textColor（#FFFFFF）' }],
+  Date:    [
+    { key:'textColor', label:'日期文字', fallback:'#00AAFF' },
+    { key:'weekdayActiveColor', label:'工作日 · 今天', fallback:'#FFAA00' },
+    { key:'weekdayInactiveColor', label:'工作日 · 非今天', fallback:'#001525' },
+    { key:'weekendActiveColor', label:'周末 · 今天', fallback:'#FFAA00' },
+    { key:'weekendInactiveColor', label:'周末 · 非今天', fallback:'#001525' }
+  ],
+  Weather: [
+    { key:'textColor', label:'温度 / 手动文字', fallback:'#FFAA33' },
+    { key:'conditionColor', label:'状况页文字', fallback:'按天气类型着色' }
+  ],
+  Counter: [{ key:'textColor', label:'计数数字', fallback:'#00FFAA' }],
+  Cuckoo:  []
+};
+const DISPLAY_FIELDS = ['power','brightness','gamma','textColor','appDurationMs','transition','transitionDirection','transitionDurationMs','timeFormat','dateFormat','showWeekday','nightMode','nightBrightness','nightStartHour','nightEndHour'];
+
+/* ---------------- 运行时状态 ---------------- */
+const state = {
+  connected: false, proxy: false, proxyInfo: null,
+  version:null, capabilities:null, system:null, device:null, display:null, apps:null,
+  weather:null, weatherAvailable:true, icons:null, notifications:null, screen:null,
+  selectedApp:null, appSettings:null, appSettingsError:false,
+  orderDraft:null, enabledDraft:null,
+  uploadBuffer:null, uploadFileName:'', snapshot:null,
+  screenTimer:null
+};
+
+/* ---------------- 设备地址 / 请求层 ---------------- */
+function normalizeBase(raw) {
+  let s = String(raw || '').trim().split(/[?#]/)[0];
+  if (!s) return '';
+  if (!/^https?:\/\//i.test(s)) s = 'http://' + s;
+  s = s.replace(/\/+$/, '').replace(/\/api\/v1\/?$/i, '');
+  return s;
+}
+function deviceHost() { return normalizeBase($('host').value); }
+function authHeaders() { const t = $('token').value.trim(); return t ? { 'X-Auth-Token': t } : {}; }
+function encodeBody(body) {
+  if (body === undefined) return undefined;
+  if (body instanceof Blob || body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return body;
+  return JSON.stringify(body);
+}
+async function api(path, opts = {}) {
+  const { method = 'GET', body, contentType = 'json', timeout = 8000 } = opts;
+  const base = deviceHost();
+  if (!base) throw new ApiError('请先填写设备地址（时钟的局域网 IP）', 0);
+  const headers = Object.assign({}, authHeaders());
+  let url;
+  if (state.proxy) {
+    // 本地同源代理：浏览器只访问本机，由服务端按 X-Device-Host 转发到设备 IP
+    url = path;
+    headers['X-Device-Host'] = base;
+  } else {
+    url = base + path;
+  }
+  const payload = encodeBody(body);
+  if (payload !== undefined) headers['Content-Type'] = contentType === 'octet' ? 'application/octet-stream' : 'application/json';
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeout);
+  let res, text;
+  try {
+    res = await fetch(url, { method, headers, body: payload, signal: ctrl.signal });
+    text = await res.text();
+  } catch (e) {
+    const tip = state.proxy ? '' : '；若被浏览器 CORS / 私有网络策略拦截，请在 tools/config 运行 node serve.js 并从 http://127.0.0.1:8080 打开本页';
+    throw new ApiError(e.name === 'AbortError' ? '请求超时，请确认设备在线且地址正确' + tip : ('无法连接设备：' + (e.message || '网络错误') + tip), 0);
+  } finally { clearTimeout(timer); }
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
+  if (!res.ok) {
+    const e = (data && data.error) || {};
+    const msg = e.message || (typeof data === 'string' ? data : '') || ('HTTP ' + res.status);
+    const suffix = e.field ? '（字段：' + e.field + '）' : '';
+    throw new ApiError(msg + suffix, res.status, e.code, e.field);
+  }
+  return data;
+}
+const V = '/api/v1';
+
+/* ---------------- 通用渲染 ---------------- */
+function transitions() {
+  const t = state.capabilities && state.capabilities.transitions;
+  return (Array.isArray(t) && t.length ? t : (state.display && state.display.transitionEffects) || TRANSITIONS_FALLBACK).slice();
+}
+function allIconNames() {
+  const b = (state.icons && state.icons.builtin && state.icons.builtin.icons) || [];
+  const s = (state.icons && state.icons.stored && state.icons.stored.icons) || [];
+  return b.map(i => Object.assign({}, i, { src: '内置' })).concat(s.map(i => Object.assign({}, i, { src: '已上传' })));
+}
+function iconOptionsHtml(selected, unbindLabel) {
+  let h = `<option value="">${esc(unbindLabel || '— 选择图标 —')}</option>`;
+  h += allIconNames().map(i => `<option value="${esc(i.name)}"${String(selected || '') === i.name ? ' selected' : ''}>${esc(i.name)} · ${i.src} ${i.width}×${i.height}${i.frames > 1 ? ' ' + i.frames + '帧' : ''}</option>`).join('');
+  return h;
+}
+function renderNav() {
+  const a = state.apps, ic = state.icons;
+  $('badgeDisplay').textContent = state.display ? (state.display.power ? '开' : '关') : '';
+  $('badgeApps').textContent = a ? a.enabledCount + '/' + a.apps.length : '';
+  $('badgeWeather').textContent = state.weather ? (state.weather.temp != null ? Math.round(state.weather.temp) + '°' : '无数据') : (state.weatherAvailable ? '' : '—');
+  $('badgeIcons').textContent = ic ? String(((ic.stored && ic.stored.icons) || []).length) : '';
+  $('badgeNotification').textContent = state.notifications && state.notifications.active ? '●' : '';
+  const d = state.device || {};
+  $('sideDevice').className = state.connected ? 'kv' : '';
+  $('sideDevice').innerHTML = state.connected
+    ? kvHtml([['设备', esc(d.hostname || d.id || '—')], ['IP', esc(d.ip || '—')], ['固件', 'v' + esc((state.version || {}).version || '?')], ['WiFi', d.wifiConnected ? esc(String(d.rssi)) + ' dBm' : '未连接'], ['鉴权', state.system && state.system.apiAuthEnabled ? '已开启' : '关闭'], ['通道', state.proxy ? '本地代理' : '直连']])
+    : '<div class="side-row"><span>状态</span><b>未连接</b></div>';
+  // 全局读数条（连接后常驻所有视图顶部）
+  const disp = state.display || {}, w = state.weather, n = state.notifications || {};
+  $('roApp').textContent = (a && a.current) || disp.currentApp || '—';
+  $('roBright').textContent = disp.brightness != null ? disp.brightness + ' / ' + (disp.actualBrightness ?? '—') : '—';
+  $('roPower').textContent = disp.power == null ? '—' : (disp.power ? 'ON' : 'OFF');
+  $('roWeather').textContent = w && w.temp != null ? Math.round(w.temp) + '°C' : '—';
+  $('roNotice').textContent = n.active ? 'ACTIVE' : 'IDLE';
+  $('roFw').textContent = 'v' + ((state.version || {}).version || '—');
+}
+/* ---------------- 显示 ---------------- */
+function readDisplayDraft() {
+  return {
+    power: $('cfgPower').checked,
+    brightness: num($('cfgBrightnessNum').value),
+    gamma: num($('cfgGammaNum').value),
+    textColor: normColor($('cfgTextColorHex').value) || $('cfgTextColorHex').value.trim(),
+    appDurationMs: num($('cfgAppDuration').value),
+    transition: $('cfgTransition').value,
+    transitionDirection: $('cfgTransitionDir').value,
+    transitionDurationMs: num($('cfgTransitionDuration').value),
+    timeFormat: $('cfgTimeFormat').value,
+    dateFormat: $('cfgDateFormat').value,
+    showWeekday: $('cfgShowWeekday').checked,
+    nightMode: $('cfgNightMode').checked,
+    nightBrightness: num($('cfgNightBrightness').value),
+    nightStartHour: num($('cfgNightStart').value),
+    nightEndHour: num($('cfgNightEnd').value)
+  };
+}
+function displayDiff() {
+  if (!state.display) return {};
+  const draft = readDisplayDraft(), out = {};
+  DISPLAY_FIELDS.forEach(k => {
+    let cur = state.display[k];
+    if (k === 'textColor') cur = normColor(cur);
+    if (typeof cur === 'boolean' || typeof draft[k] === 'boolean') { if (!!cur !== !!draft[k]) out[k] = draft[k]; }
+    else if (String(cur) !== String(draft[k])) out[k] = draft[k];
+  });
+  return out;
+}
+function validateDisplay(d) {
+  const int = (k, lo, hi) => (!isInt(d[k]) || Number(d[k]) < lo || Number(d[k]) > hi) ? (k + ' 必须是 ' + lo + '..' + hi + ' 的整数') : null;
+  const checks = [];
+  if ('brightness' in d) checks.push(int('brightness', 0, 255));
+  if ('nightBrightness' in d) checks.push(int('nightBrightness', 0, 255));
+  if ('nightStartHour' in d) checks.push(int('nightStartHour', 0, 23));
+  if ('nightEndHour' in d) checks.push(int('nightEndHour', 0, 23));
+  if ('transitionDurationMs' in d) checks.push(int('transitionDurationMs', 0, 3000));
+  if ('appDurationMs' in d && !(Number(d.appDurationMs) === 0 || (Number.isInteger(Number(d.appDurationMs)) && Number(d.appDurationMs) >= 1000))) checks.push('appDurationMs 必须是 0 或 ≥1000 的整数');
+  if ('gamma' in d) { const g = Number(d.gamma); if (!Number.isFinite(g) || g < 0.5 || g > 4) checks.push('gamma 必须是 0.5..4.0'); }
+  if ('transition' in d && !transitions().some(t => String(t).toLowerCase() === String(d.transition).toLowerCase())) checks.push('transition 不在设备能力表内');
+  if ('transitionDirection' in d && !['normal', 'reverse'].includes(d.transitionDirection)) checks.push('transitionDirection 只能是 normal / reverse');
+  if ('timeFormat' in d && !TIME_FORMATS.includes(d.timeFormat)) checks.push('timeFormat 取值非法');
+  if ('dateFormat' in d && !DATE_FORMATS.includes(d.dateFormat)) checks.push('dateFormat 取值非法');
+  if ('textColor' in d && !normColor(d.textColor)) checks.push('textColor 必须是 #RRGGBB / RRGGBB / [r,g,b] / 0xRRGGBB');
+  return checks.find(Boolean) || null;
+}
+function updateDisplayDirty() {
+  $('cfgPowerText').textContent = $('cfgPower').checked ? '开启' : '关闭';
+  const diff = displayDiff(), n = Object.keys(diff).length;
+  $('displayDirtyText').textContent = n ? n + ' 项待保存：' + Object.keys(diff).join('、') : '没有待保存的更改';
+  $('displaySaveBar').classList.toggle('dirty', n > 0);
+  $('displaySave').disabled = n === 0;
+}
+function fillDisplay() {
+  const d = state.display; if (!d) return;
+  $('cfgPower').checked = !!d.power;
+  setRange('cfgBrightness', 'cfgBrightnessNum', d.brightness);
+  setRange('cfgGamma', 'cfgGammaNum', d.gamma);
+  const c = normColor(d.textColor) || '#FFFFFF';
+  $('cfgTextColor').value = c; $('cfgTextColorHex').value = c;
+  $('cfgAppDuration').value = d.appDurationMs;
+  fillSelect($('cfgTransition'), transitions(), d.transition);
+  $('cfgTransitionDir').value = d.transitionDirection || 'normal';
+  $('cfgTransitionDuration').value = d.transitionDurationMs;
+  fillSelect($('cfgTimeFormat'), TIME_FORMATS, d.timeFormat);
+  fillSelect($('cfgDateFormat'), DATE_FORMATS, d.dateFormat);
+  $('cfgShowWeekday').checked = !!d.showWeekday;
+  $('cfgNightMode').checked = !!d.nightMode;
+  $('cfgNightBrightness').value = d.nightBrightness;
+  $('cfgNightStart').value = d.nightStartHour;
+  $('cfgNightEnd').value = d.nightEndHour;
+  updateDisplayDirty();
+}
+function renderDisplayReadonly() {
+  const d = state.display || {};
+  $('displayReadonly').innerHTML = kvHtml([
+    ['width × height', esc(d.width) + ' × ' + esc(d.height)], ['数据引脚 pin', d.pin],
+    ['layout', esc(d.layout || '—')], ['currentApp', esc(d.currentApp || '—')],
+    ['actualBrightness', d.actualBrightness], ['provisioning', d.provisioning ? 'true' : 'false'],
+    ['provisioningStatus', d.provisioningStatus], ['timeFormat / dateFormat', esc(d.timeFormat) + ' / ' + esc(d.dateFormat)]
+  ]);
+  $('transitionEffectsJson').textContent = JSON.stringify(d.transitionEffects || transitions(), null, 2);
+}
+function renderScreen() {
+  const s = state.screen, g = $('screenGrid');
+  const w = (s && s.width) || 32, h = (s && s.height) || 8;
+  g.style.gridTemplateColumns = 'repeat(' + w + ', auto)';
+  const px = (s && Array.isArray(s.pixels)) ? s.pixels : [];
+  g.innerHTML = Array.from({ length: w * h }, (_, i) => {
+    const v = Number(px[i]) >>> 0;
+    if (!v) return '<div class="screen-px"></div>';
+    const c = '#' + v.toString(16).padStart(6, '0').slice(-6);
+    return `<div class="screen-px" style="background:${c};box-shadow:0 0 5px ${c}77,inset 0 0 0 1px rgba(255,255,255,.06)"></div>`;
+  }).join('');
+  $('screenMeta').textContent = s && Array.isArray(s.pixels)
+    ? w + '×' + h + ' · ' + s.pixels.length + ' 像素 · 行优先 0xRRGGBB'
+    : '帧缓冲不可用，请点击「刷新一帧」';
+}
+
+/* ---------------- 应用 ---------------- */
+function renderOrderList() {
+  const a = state.apps, box = $('appOrderList');
+  if (!a || !Array.isArray(a.apps)) { box.innerHTML = emptyHtml('应用列表不可用', 'layers'); return; }
+  if (!state.orderDraft) {
+    state.orderDraft = a.apps.map(x => x.name);
+    state.enabledDraft = Object.fromEntries(a.apps.map(x => [x.name, !!x.enabled]));
+  }
+  box.innerHTML = state.orderDraft.map((name, i) => {
+    const x = a.apps.find(y => y.name === name) || {};
+    const on = !!state.enabledDraft[name];
+    const bits = [];
+    if (a.current === name) bits.push('<span class="pill acc">当前</span>');
+    if (!on) bits.push('<span class="pill off">已停用</span>');
+    if (x.durationMs != null) bits.push('<span class="pill">' + x.durationMs / 1000 + 's</span>');
+    if (x.icon) bits.push('<span class="pill">' + esc(x.icon) + '</span>');
+    return `<div class="order-item ${state.selectedApp === name ? 'is-selected' : ''} ${on ? '' : 'is-disabled'}" data-name="${esc(name)}" role="button" tabindex="0" aria-label="选中应用 ${esc(name)}">
+      <div class="order-idx">${i + 1}</div>
+      <div class="order-meta"><div class="nm">${esc(name)} ${bits.join('')}</div><div class="ds">槽位 ${i} · ${on ? '参与轮换' : '跳过'} · ${x.durationMs != null ? '单独时长 ' + x.durationMs + 'ms' : '跟随全局 ' + a.durationMs + 'ms'}</div></div>
+      <label class="mini-switch" title="是否参与轮换"><input type="checkbox" data-act="toggle" ${on ? 'checked' : ''} aria-label="启用 ${esc(name)}">启用</label>
+      <div class="order-move"><button class="btn" type="button" data-act="up" ${i === 0 ? 'disabled' : ''} aria-label="上移 ${esc(name)}">↑</button><button class="btn" type="button" data-act="down" ${i === state.orderDraft.length - 1 ? 'disabled' : ''} aria-label="下移 ${esc(name)}">↓</button></div>
+    </div>`;
+  }).join('');
+  updateOrderDirty();
+}
+function updateOrderDirty() {
+  const a = state.apps; if (!a || !state.orderDraft) return;
+  const cur = a.apps.map(x => x.name);
+  const curDis = a.apps.filter(x => !x.enabled).map(x => x.name);
+  const newDis = state.orderDraft.filter(n => !state.enabledDraft[n]);
+  const changed = JSON.stringify(state.orderDraft) !== JSON.stringify(cur) || JSON.stringify(newDis) !== JSON.stringify(curDis);
+  $('orderDirtyText').textContent = changed ? '● 顺序或开关有未保存的更改，点击右上角「保存顺序与开关」提交' : '';
+  $('orderDirtyText').style.color = changed ? 'var(--accent)' : '';
+}
+async function selectApp(name) {
+  state.selectedApp = name;
+  renderOrderList(); renderAppDetail();
+  await loadAppSettings(); renderAppSettings();
+}
+async function loadAppSettings() {
+  const name = state.selectedApp;
+  if (!name) { state.appSettings = null; state.appSettingsError = false; return; }
+  try {
+    state.appSettings = await api(V + '/apps/' + encodeURIComponent(name) + '/settings');
+    state.appSettingsError = false;
+  } catch (_) { state.appSettings = null; state.appSettingsError = true; }
+}
+function renderAppDetail() {
+  const a = state.apps, name = state.selectedApp;
+  $('selAppName').textContent = name || '未选中';
+  $('settingsAppName').textContent = name || '未选中';
+  const x = name && a ? a.apps.find(y => y.name === name) : null;
+  $('appDuration').value = x && x.durationMs != null ? x.durationMs : '';
+  renderAppIconBody(); renderAppEnabledRow();
+}
+function renderAppEnabledRow() {
+  const row = $('appEnabledRow'), name = state.selectedApp, a = state.apps;
+  if (!name || !a) { row.innerHTML = ''; return; }
+  const x = a.apps.find(y => y.name === name);
+  if (!x) { row.innerHTML = ''; return; }
+  const left = a.apps.filter(y => y.enabled).length;
+  row.innerHTML = `<div class="card-head" style="margin-bottom:8px"><h3>单独开关</h3><span class="hint">PUT /apps/{name}/enabled</span></div>
+    <div class="btn-row"><button id="toggleAppEnabled" class="btn btn-sm ${x.enabled ? 'btn-danger' : ''}" type="button" ${x.enabled && left <= 1 ? 'disabled' : ''}>${x.enabled ? '停用' : '启用'} ${esc(name)}</button><span class="hint">请求体是裸 JSON 布尔（true / false），不是对象；禁用最后一个启用应用会返回 400</span></div>`;
+  $('toggleAppEnabled').onclick = e => run(e.currentTarget, async () => {
+    state.apps = await api(V + '/apps/' + encodeURIComponent(name) + '/enabled', { method: 'PUT', body: !x.enabled });
+    state.orderDraft = null; state.enabledDraft = null;
+    renderApps(); renderNav(); return state.apps;
+  }, name + (x.enabled ? ' 已停用' : ' 已启用'));
+}
+function renderAppIconBody() {
+  const box = $('appIconBody'), name = state.selectedApp;
+  const a = state.apps;
+  if (!name || !a) { box.innerHTML = emptyHtml('请先在上方列表中选中一个应用', 'layers'); return; }
+  const x = a.apps.find(y => y.name === name);
+  if (!x) { box.innerHTML = emptyHtml('应用不存在', 'layers'); return; }
+  if (name === 'Weather') {
+    box.innerHTML = alertHtml('info', '<b>Weather</b> 的图标按 7 种天气类型分别绑定，请到「天气」页的「按天气类型绑定图标」配置。', 'cloud');
+    return;
+  }
+  if (x.defaultIcon == null) {
+    box.innerHTML = alertHtml('info', '<b>' + esc(name) + '</b> 没有图标概念（<code>defaultIcon: null</code>），调用 <code>PUT /apps/{name}/icon</code> 会返回 400 validationFailed。', 'image') +
+      '<div class="kv" style="margin-top:12px">' + kvHtml([['当前绑定', '—'], ['出厂默认', '—']]) + '</div>';
+    return;
+  }
+  box.innerHTML = `<div class="field"><label for="appIconSelect">选择图标 <span class="hint">内置 + 已上传，共 ${allIconNames().length} 个</span></label><select id="appIconSelect">${iconOptionsHtml(x.icon, '— 选择要绑定的图标 —')}</select></div>
+    <div class="kv" style="margin-bottom:12px">${kvHtml([['当前绑定', x.icon ? '<span class="pill on">' + esc(x.icon) + '</span>' : '<span class="pill off">未绑定</span>'], ['出厂默认', esc(x.defaultIcon)]])}</div>
+    <div class="btn-row"><button id="setAppIcon" class="btn btn-primary btn-sm" type="button">绑定</button><button id="clearAppIcon" class="btn btn-sm" type="button">解除绑定</button></div>`;
+  $('setAppIcon').onclick = e => run(e.currentTarget, async () => {
+    const v = $('appIconSelect').value;
+    if (!v) throw new Error('请先从列表里选择一个图标');
+    state.apps = await api(V + '/apps/' + encodeURIComponent(name) + '/icon', { method: 'PUT', body: { icon: v } });
+    renderApps(); return state.apps;
+  }, '已把 ' + name + ' 的图标设为 ' + $('appIconSelect').value);
+  $('clearAppIcon').onclick = e => run(e.currentTarget, async () => {
+    state.apps = await api(V + '/apps/' + encodeURIComponent(name) + '/icon', { method: 'PUT', body: { icon: null } });
+    renderApps(); return state.apps;
+  }, name + ' 已恢复出厂默认图标');
+}
+function renderAppSettings() {
+  const box = $('appSettingsBody'), name = state.selectedApp;
+  const defs = APP_SETTINGS[name] || [];
+  $('saveAppSettings').disabled = !defs.length;
+  if (!defs.length) { box.innerHTML = emptyHtml(name ? name + ' 没有可配置项（固件返回 {}）' : '请先选中一个应用', 'palette'); return; }
+  if (!state.appSettings) {
+    box.innerHTML = alertHtml('warn', state.appSettingsError ? '读取该应用的设置失败（设备可能不支持此端点或应用不存在）' : '设置数据尚未加载', 'alert');
+    return;
+  }
+  box.innerHTML = defs.map(d => {
+    const v = state.appSettings ? state.appSettings[d.key] : undefined;
+    const hex = normColor(v) || (/^#[0-9A-F]{6}$/i.test(String(d.fallback)) ? d.fallback : '#FFFFFF');
+    const isDefault = v == null;
+    return `<div class="setting-row" data-key="${esc(d.key)}">
+      <div class="sk">${esc(d.label)}<code>${esc(d.key)}</code></div>
+      <div class="sr"><input type="color" data-color="${esc(d.key)}" value="${hex}" aria-label="${esc(d.label)}颜色"><input type="text" class="mono" data-hex="${esc(d.key)}" value="${isDefault ? '' : hex}" placeholder="${esc(d.fallback)}" spellcheck="false"></div>
+      <label class="check" title="PATCH 时发送 null，回到出厂色"><input type="checkbox" data-reset="${esc(d.key)}" ${isDefault ? 'checked' : ''}> 恢复出厂 <span class="hint">${esc(d.fallback)}</span></label>
+    </div>`;
+  }).join('');
+  const uncheck = key => {
+    const cb = $$('#appSettingsBody input[data-reset]').find(x => x.dataset.reset === key);
+    if (cb) cb.checked = false;
+  };
+  $$('#appSettingsBody input[type=color]').forEach(c => c.addEventListener('input', () => {
+    const t = $$('#appSettingsBody input[data-hex]').find(x => x.dataset.hex === c.dataset.color);
+    if (t) t.value = c.value.toUpperCase();
+    uncheck(c.dataset.color);
+  }));
+  $$('#appSettingsBody input[data-hex]').forEach(t => t.addEventListener('input', () => {
+    const c = $$('#appSettingsBody input[data-color]').find(x => x.dataset.color === t.dataset.hex);
+    const n = normColor(t.value); if (c && n) c.value = n;
+    if (t.value.trim()) uncheck(t.dataset.hex);
+  }));
+  $$('#appSettingsBody input[data-reset]').forEach(cb => cb.addEventListener('change', () => {
+    if (cb.checked) { const h = cb.closest('.setting-row').querySelector('input[data-hex]'); if (h) h.value = ''; }
+  }));
+}
+function renderApps() {
+  const a = state.apps;
+  $('nowApp').textContent = a ? a.current : '—';
+  $('appsEnabledCount').textContent = a ? a.enabledCount + ' / ' + a.apps.length + ' 启用' : '—';
+  fillSelect($('activeAppSelect'), a ? a.apps.filter(x => x.enabled).map(x => x.name) : [], a ? a.current : null);
+  renderOrderList(); renderAppDetail(); renderAppSettings();
+}
+
+/* ---------------- 天气 ---------------- */
+function renderWeatherIconRows() {
+  const w = state.weather || {};
+  $('weatherIconRows').innerHTML = WEATHER_TYPES.map(t => {
+    const cur = (w.icons || {})[t.key] || '';
+    return `<div class="wi-row" data-type="${t.key}">
+      <div class="wi-label"><span class="wi-dot" style="background:${t.color}"></span><strong>${t.label}</strong><code>${t.key}</code><span class="hint">${t.word}</span></div>
+      <select data-iconsel="${t.key}" aria-label="${t.label} 的图标">${iconOptionsHtml(cur, '内置程序位图（解绑 / null）')}</select>
+      <button class="btn btn-sm" type="button" data-wisave="${t.key}">保存</button>
+      <span class="wi-state" data-wistate="${t.key}">${cur ? esc(cur) : '未绑定'}</span>
+    </div>`;
+  }).join('');
+}
+function renderWeather() {
+  const w = state.weather, box = $('weatherState');
+  if (!w) {
+    box.innerHTML = emptyHtml(state.weatherAvailable ? '天气数据读取失败' : '设备没有 Weather 应用（GET /apps/Weather 返回 404）', 'cloud');
+  } else {
+    const icons = WEATHER_TYPES.filter(t => (w.icons || {})[t.key]).map(t => t.key + '→' + w.icons[t.key]).join('、');
+    box.innerHTML = kvHtml([
+      ['温度', w.temp != null ? esc(w.temp) + ' °C' : '无数据'], ['WMO code', w.code], ['状况词', esc(w.condition || '—')],
+      ['自定义文字', w.text ? esc(w.text) : '—'], ['数据来源', esc(w.source || 'none')],
+      ['更新于', w.updatedAgoSec != null ? esc(w.updatedAgoSec) + ' 秒前' : '—'],
+      ['上次拉取', w.lastFetchOk ? '<span class="pill on">成功</span>' : '<span class="pill off">失败</span>'],
+      ['失败原因', esc(w.lastError || '—')],
+      ['经纬度', esc(w.lat) + ', ' + esc(w.lon)], ['自动拉取', w.autoUpdate ? '开启' : '关闭'],
+      ['拉取周期', esc(w.intervalMin) + ' 分钟'], ['已绑定图标', esc(icons || '全部使用内置位图')]
+    ]);
+  }
+  if (w) {
+    $('wLat').value = w.lat ?? ''; $('wLon').value = w.lon ?? '';
+    $('wInterval').value = w.intervalMin ?? 10; $('wAuto').checked = !!w.autoUpdate;
+  }
+  renderWeatherIconRows();
+}
+async function saveWeatherIcons(btn, onlyType) {
+  const changed = WEATHER_TYPES.filter(t => !onlyType || t.key === onlyType).map(t => {
+    const sel = $$('#weatherIconRows select[data-iconsel]').find(x => x.dataset.iconsel === t.key);
+    const value = sel ? (sel.value || null) : null;
+    const cur = (state.weather && state.weather.icons && state.weather.icons[t.key]) || null;
+    return { type: t.key, value, changed: value !== cur };
+  }).filter(x => x.changed);
+  if (!changed.length) { toast('没有需要保存的图标变更', 'info'); return {}; }
+  let ok = 0; const fail = [];
+  for (const c of changed) {
+    try {
+      state.weather = await api(V + '/apps/Weather/icons', { method: 'PUT', body: { [c.type]: c.value } });
+      ok++;
+    } catch (e) { fail.push(c.type + '：' + e.message); }
+  }
+  renderWeather(); renderNav();
+  if (fail.length) throw new Error('逐项应用、无事务：' + ok + ' 项成功，' + fail.length + ' 项失败 — ' + fail.join('；'));
+  return { ok };
+}
+
+/* ---------------- 图标 ---------------- */
+function inspectNci2(buf) {
+  const u = new Uint8Array(buf), dv = new DataView(buf), out = { ok: false, errors: [], meta: null };
+  if (u.length < 12) { out.errors.push('文件少于 12 字节 Header'); return out; }
+  const magic = String.fromCharCode.apply(null, u.slice(0, 4));
+  const w = u[4], h = u[5], fc = u[6], flags = u[7];
+  const frameMs = dv.getUint16(8, true), reserved = dv.getUint16(10, true), vartime = !!(flags & 2);
+  if (magic !== 'NCI2') out.errors.push('magic 不是 "NCI2"（NCI1 已废弃，需重新转换）');
+  if (w < 1 || w > 32) out.errors.push('width=' + w + '，必须 1..32');
+  if (h < 1 || h > 8) out.errors.push('height=' + h + '，必须 1..8');
+  if (fc < 1 || fc > 60) out.errors.push('frameCount=' + fc + '，必须 1..60');
+  if (!(flags & 1)) out.errors.push('flags bit0 (RGB565) 未置位');
+  const need = 12 + (vartime ? fc * 2 : 0) + fc * w * h * 2;
+  if (u.length !== need) out.errors.push('长度不符：实际 ' + u.length + ' 字节，按头部应为 ' + need + ' 字节');
+  if (u.length > 32768) out.errors.push('超过 32768 字节上限');
+  out.meta = { magic, width: w, height: h, frames: fc, flags, frameMs: frameMs || 200, reserved, vartime, format: vartime ? 'nci2-rgb565-vartime' : 'nci2-rgb565', size: u.length };
+  out.ok = out.errors.length === 0;
+  return out;
+}
+function renderNciInfo() {
+  const box = $('nciInfo');
+  if (!state.uploadBuffer) { box.innerHTML = '<span class="dim">尚未选择文件</span>'; return; }
+  const r = inspectNci2(state.uploadBuffer), m = r.meta;
+  let h = '';
+  if (m) h += `<span class="dim">magic=${esc(m.magic)}  ${m.width}×${m.height}  ${m.frames} 帧  frameMs=${m.frameMs}  flags=0x${m.flags.toString(16)}  ${esc(m.format)}  ${m.size} 字节</span>\n`;
+  h += r.ok ? '<span class="ok">✓ 头部与长度校验通过，可以上传</span>' : r.errors.map(e => '<span class="bad">✗ ' + esc(e) + '</span>').join('\n');
+  box.innerHTML = h;
+}
+function renderIcons() {
+  const ic = state.icons || {}, b = (ic.builtin && ic.builtin.icons) || [], s = (ic.stored && ic.stored.icons) || [];
+  $('builtinCount').textContent = b.length + ' 个';
+  $('storedCount').textContent = s.length + ' 个';
+  const cap = state.capabilities && state.capabilities.icons;
+  if (cap) $('iconMaxHint').textContent = '≤ ' + cap.maxBytes + ' 字节 · 名称 ≤ ' + cap.maxNameLength;
+  const row = (i, canDelete) => `<div class="icon-row"><div class="glyph">${ico('image')}</div><div><div class="nm">${esc(i.name)}</div><div class="ds">${i.width}×${i.height} · ${i.frames} 帧${i.frameMs ? ' · ' + i.frameMs + 'ms' : ''}${i.vartime ? ' · 逐帧延时' : ''}${i.format ? ' · ' + esc(i.format) : ''} · ${canDelete ? '已上传' : '内置'}</div></div><div class="spacer"></div>${canDelete ? `<button class="btn btn-danger btn-sm" type="button" data-del="${esc(i.name)}">删除</button>` : '<span class="pill">只读</span>'}</div>`;
+  $('builtinList').innerHTML = b.length ? b.map(i => row(i, false)).join('') : emptyHtml('设备没有内置图标', 'image');
+  $('storedList').innerHTML = s.length ? s.map(i => row(i, true)).join('') : emptyHtml('设备上没有自定义图标，先在上方上传', 'upload');
+}
+
+/* ---------------- 通知 ---------------- */
+function renderNotification() {
+  const n = state.notifications, box = $('notificationState');
+  if (!n || !n.active) { box.innerHTML = emptyHtml('当前没有活动通知', 'bell'); return; }
+  box.innerHTML = kvHtml([
+    ['状态', '<span class="pill on">进行中</span>'], ['名称', esc(n.name || '—')], ['文字', esc(n.text || '—')],
+    ['显示时长', n.hold ? '常驻（hold）' : fmtDuration(n.durationMs)], ['hold', n.hold ? 'true' : 'false']
+  ]);
+}
+
+/* ---------------- 系统 ---------------- */
+function renderSystem() {
+  const s = state.system || {}, cap = (state.capabilities || {}).auth || {}, d = state.device || {};
+  $('systemState').innerHTML = kvHtml([
+    ['apiAuthEnabled', s.apiAuthEnabled ? '<span class="pill on">true · 已开启</span>' : '<span class="pill off">false · 关闭</span>'],
+    ['apiTokenSet', s.apiTokenSet ? 'true（不回显）' : 'false'], ['authHeader', esc(s.authHeader || 'X-Auth-Token')],
+    ['capabilities.auth', cap.apiAuthEnabled ? '已开启' : '关闭']
+  ]);
+  $('newAuthEnabled').checked = !!s.apiAuthEnabled;
+  $('newAuthText').textContent = s.apiAuthEnabled ? '已开启（所有 /api/v1/* 需令牌）' : '关闭（同网段任何人可调用）';
+  $('systemRaw').innerHTML = kvHtml([
+    ['固件版本', 'v' + esc((state.version || {}).version || '—')], ['设备 ID', esc(d.id || '—')],
+    ['hostname', esc(d.hostname || '—')], ['IP / AP IP', esc(d.ip || '—') + ' / ' + esc(d.apIp || '—')],
+    ['WiFi', d.wifiConnected ? '已连接 ' + esc(d.rssi) + ' dBm' : '未连接'], ['运行时长', esc(fmtUptime(d.uptimeMs))],
+    ['剩余堆', d.freeHeap != null ? (num(d.freeHeap) / 1024).toFixed(1) + ' KB' : '—'],
+    ['NTP', esc(d.ntpTz || '—') + ' · ' + esc(d.ntpServer || '—')],
+    ['图标上限', (state.capabilities || {}).icons ? state.capabilities.icons.maxBytes + ' 字节' : '—'],
+    ['过渡效果数', String(transitions().length)]
+  ]);
+  $('deviceJson').textContent = JSON.stringify(d, null, 2);
+  $('capJson').textContent = JSON.stringify(state.capabilities || {}, null, 2);
+}
+
+/* ---------------- 备份 ---------------- */
+async function buildSnapshot() {
+  const settings = {};
+  for (const a of ((state.apps || {}).apps || [])) {
+    try { settings[a.name] = await api(V + '/apps/' + encodeURIComponent(a.name) + '/settings'); } catch (_) {}
+  }
+  return {
+    _meta: { tool: 'Cuckoo 配置台', api: 'v1', exportedAt: new Date().toISOString(), note: '图标二进制文件不在快照内，请在「图标」页单独上传' },
+    version: state.version, capabilities: state.capabilities, device: state.device,
+    system: { apiAuthEnabled: (state.system || {}).apiAuthEnabled, apiTokenSet: (state.system || {}).apiTokenSet },
+    display: state.display, apps: state.apps, weather: state.weather, settings, icons: state.icons
+  };
+}
+function shq(x) { return "'" + String(x).replace(/'/g, "'\\''") + "'"; }
+function snapshotCurl(s) {
+  const B = normalizeBase($('host').value) + V || 'http://<device-ip>/api/v1';
+  const L = ['#!/usr/bin/env bash', '# 由 Cuckoo 配置台生成 · 图标二进制需先单独上传', 'B=' + shq(B), ''];
+  ((s.icons || {}).stored || {}).icons && L.push('# 图标二进制：curl -X PUT --data-binary @<name>.nci "$B/icons/<name>"');
+  for (const a of ((s.apps || {}).apps || [])) {
+    if (a.icon && a.defaultIcon !== null && a.name !== 'Weather') L.push(`curl -sS -X PUT -H 'Content-Type: application/json' -d ${shq(JSON.stringify({ icon: a.icon }))} "$B/apps/${a.name}/icon"`);
+  }
+  const apps = ((s.apps || {}).apps || []);
+  if (apps.length) L.push(`curl -sS -X PUT -H 'Content-Type: application/json' -d ${shq(JSON.stringify({ order: apps.map(a => a.name), disabled: apps.filter(a => !a.enabled).map(a => a.name) }))} "$B/apps/order"`);
+  for (const a of apps) if (a.durationMs != null) L.push(`curl -sS -X PUT -H 'Content-Type: application/json' -d ${shq(JSON.stringify({ durationMs: a.durationMs }))} "$B/apps/${a.name}/duration"`);
+  for (const [name, cfg] of Object.entries(s.settings || {})) if (cfg && Object.keys(cfg).length) L.push(`curl -sS -X PATCH -H 'Content-Type: application/json' -d ${shq(JSON.stringify(cfg))} "$B/apps/${name}/settings"`);
+  const w = s.weather || {};
+  if (w.lat != null && w.lon != null) L.push(`curl -sS -X PUT -H 'Content-Type: application/json' -d ${shq(JSON.stringify({ lat: w.lat, lon: w.lon, autoUpdate: !!w.autoUpdate, intervalMin: w.intervalMin || 10 }))} "$B/apps/Weather/config"`);
+  const wi = Object.fromEntries(Object.entries(w.icons || {}).filter(([, v]) => v));
+  if (Object.keys(wi).length) L.push(`curl -sS -X PUT -H 'Content-Type: application/json' -d ${shq(JSON.stringify(wi))} "$B/apps/Weather/icons"`);
+  if (s.display) {
+    const body = {}; DISPLAY_FIELDS.forEach(k => { if (k in s.display) body[k] = s.display[k]; });
+    L.push(`curl -sS -X PATCH -H 'Content-Type: application/json' -d ${shq(JSON.stringify(body))} "$B/display"`);
+  }
+  return L.join('\n');
+}
+function logLine(cls, text) {
+  const el = $('importLog'); el.style.display = 'block';
+  el.insertAdjacentHTML('beforeend', `<span class="${cls}">${esc(text)}</span>\n`);
+  el.scrollTop = el.scrollHeight;
+}
+
+/* ---------------- 渲染总入口 / 刷新 ---------------- */
+function renderAll() {
+  renderNav();
+  fillDisplay(); renderDisplayReadonly(); renderScreen();
+  renderApps(); renderWeather(); renderIcons(); renderNotification(); renderSystem();
+}
+function toggleViews() {
+  $('offlineView').hidden = state.connected;
+  $('viewsWrap').hidden = !state.connected;
+}
+async function refreshAll(btn) {
+  await ensureProxy();            // 连接前先确认是否走本地代理，避免竞态
+  setConn('loading', '正在读取设备…');
+  const defs = [
+    ['version', '/version'], ['capabilities', '/capabilities'], ['system', '/system'], ['device', '/device'],
+    ['display', '/display'], ['apps', '/apps'], ['icons', '/icons'], ['notifications', '/notifications'],
+    ['weather', '/apps/Weather'], ['screen', '/display/screen']
+  ];
+  const rs = await Promise.allSettled(defs.map(d => api(V + d[1])));
+  rs.forEach((r, i) => { state[defs[i][0]] = r.status === 'fulfilled' ? r.value : null; });
+  state.weatherAvailable = rs[8].status === 'fulfilled';
+  if (!state.display && !state.apps) {
+    state.connected = false; toggleViews(); setConn('error', '连接失败');
+    const bad = rs.find(r => r.status === 'rejected');
+    const e = bad && bad.reason;
+    toast('连接失败：' + (e && e.message ? e.message : '未知错误') + (e && e.code && ERROR_HINT[e.code] ? ' · ' + ERROR_HINT[e.code] : ''), 'error', 8000);
+    return undefined;
+  }
+  state.connected = true;
+  if (!state.selectedApp || !(state.apps && state.apps.apps || []).some(a => a.name === state.selectedApp))
+    state.selectedApp = (state.apps && (state.apps.current || (state.apps.apps[0] || {}).name)) || null;
+  state.orderDraft = null; state.enabledDraft = null;
+  await loadAppSettings();
+  renderAll(); toggleViews();
+  const v = (state.version || {}).version || '?';
+  setConn('ok', '已连接 · v' + v);
+  persist();
+  return true;
+}
+async function reloadIcons(btn) {
+  const r = await run(btn, () => api(V + '/icons'));
+  if (r === undefined) return;
+  state.icons = r; renderIcons(); renderAppIconBody(); renderWeatherIconRows(); renderNav();
+}
+
+/* ---------------- 主题与连接栏 ---------------- */
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $('themeBtn').innerHTML = ico(t === 'dark' ? 'sun' : 'moon');
+  $('themeBtn').title = t === 'dark' ? '切换到浅色主题' : '切换到深色主题';
+}
+const ACCENTS = ['cyan', 'violet', 'magenta', 'amber'];
+function applyAccent(a) {
+  if (!ACCENTS.includes(a)) a = 'cyan';
+  document.documentElement.dataset.accent = a;
+  $$('.ap-dot').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.accent === a)));
+}
+function persist() {
+  try {
+    const ls = localStorage;
+    $('rememberHost').checked ? ls.setItem('cuckoo.host', $('host').value.trim()) : ls.removeItem('cuckoo.host');
+    $('rememberToken').checked ? ls.setItem('cuckoo.token', $('token').value.trim()) : ls.removeItem('cuckoo.token');
+    ls.setItem('cuckoo.theme', document.documentElement.dataset.theme);
+    ls.setItem('cuckoo.accent', document.documentElement.dataset.accent || 'cyan');
+    ls.setItem('cuckoo.rememberHost', String($('rememberHost').checked));
+    ls.setItem('cuckoo.rememberToken', String($('rememberToken').checked));
+  } catch (_) {}
+}
+function loadConn() {
+  try {
+    const ls = localStorage;
+    $('host').value = ls.getItem('cuckoo.host') || '';
+    $('token').value = ls.getItem('cuckoo.token') || '';
+    $('rememberHost').checked = ls.getItem('cuckoo.rememberHost') !== 'false';
+    $('rememberToken').checked = ls.getItem('cuckoo.rememberToken') === 'true';
+    applyTheme(ls.getItem('cuckoo.theme') || 'dark');
+    applyAccent(ls.getItem('cuckoo.accent') || 'cyan');
+  } catch (_) { applyTheme('dark'); applyAccent('cyan'); }
+}
+function updateChannel() {
+  const chip = $('channelChip'), hint = $('channelHint');
+  if (state.proxy) {
+    chip.textContent = '本地代理 · 无跨域';
+    chip.classList.add('proxy');
+    hint.textContent = '浏览器只访问本机，由服务端转发到设备 IP';
+  } else {
+    chip.textContent = '浏览器直连';
+    chip.classList.remove('proxy');
+    hint.textContent = location.protocol === 'file:'
+      ? 'file:// 直连可能被跨域拦截，建议运行 node serve.js'
+      : '请求由浏览器直连设备，数据不经第三方服务';
+  }
+}
+function applyUrlParams() {
+  try {
+    const q = new URLSearchParams(location.search);
+    const d = q.get('device');
+    if (d) $('host').value = d;
+    else if (!$('host').value.trim() && state.proxyInfo && state.proxyInfo.defaultDevice)
+      $('host').value = state.proxyInfo.defaultDevice;
+    const t = q.get('token');
+    if (t) $('token').value = t;
+  } catch (_) {}
+}
+/** 页面由 serve.js 托管时自动切到同源代理通道，彻底绕开 CORS / PNA */
+async function detectProxy() {
+  if (/^https?:$/.test(location.protocol)) {
+    try {
+      const r = await fetch('/__cuckoo__/proxy', { cache: 'no-store' });
+      if (r.ok) {
+        const j = await r.json();
+        if (j && j.ok && j.mode === 'proxy') { state.proxy = true; state.proxyInfo = j; }
+      }
+    } catch (_) {}
+  }
+  updateChannel();
+  applyUrlParams();
+}
+let proxyProbe = null;
+function ensureProxy() {
+  if (!proxyProbe) proxyProbe = detectProxy();
+  return proxyProbe;
+}
+function go(view) {
+  const t = $('view-' + view);
+  if (!t) return;
+  $$('.view').forEach(s => s.hidden = true);
+  t.hidden = false;
+  $$('.nav-item').forEach(b => b.setAttribute('aria-current', b.dataset.view === view ? 'page' : 'false'));
+  try { history.replaceState(null, '', location.search + '#' + view); } catch (_) {}
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+/* ---------------- 事件绑定 ---------------- */
+function bindNav() {
+  $$('.nav-item').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
+}
+function bindConn() {
+  $('connectBtn').onclick = e => refreshAll(e.currentTarget);
+  $('offlineConnect').onclick = e => refreshAll(e.currentTarget);
+  $('refreshAllBtn').onclick = e => {
+    if (!state.connected) { toast('请先连接设备', 'warn'); return; }
+    refreshAll(e.currentTarget);
+  };
+  $('toggleToken').onclick = () => {
+    const t = $('token'); t.type = t.type === 'password' ? 'text' : 'password';
+    $('toggleToken').innerHTML = ico(t.type === 'password' ? 'eye' : 'eye-off');
+  };
+  $('themeBtn').onclick = () => { applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); persist(); };
+  $$('.ap-dot').forEach(b => b.onclick = () => { applyAccent(b.dataset.accent); persist(); });
+  $('host').addEventListener('keydown', e => { if (e.key === 'Enter') refreshAll(); });
+  $('token').addEventListener('keydown', e => { if (e.key === 'Enter') refreshAll(); });
+  $('rememberToken').addEventListener('change', persist);
+  $('rememberHost').addEventListener('change', persist);
+}
+function bindColorPair(colorId, hexId, cb) {
+  const c = $(colorId), h = $(hexId);
+  c.addEventListener('input', () => { h.value = c.value.toUpperCase(); if (cb) cb(); });
+  h.addEventListener('input', () => { const n = normColor(h.value); if (n) c.value = n; if (cb) cb(); });
+}
+function bindDisplay() {
+  $$('input[type=range][data-num]').forEach(r => {
+    const n = $(r.dataset.num);
+    r.addEventListener('input', () => { n.value = r.value; });
+    n.addEventListener('input', () => { r.value = n.value; });
+  });
+  bindColorPair('cfgTextColor', 'cfgTextColorHex');
+  const v = $('view-display');
+  v.addEventListener('input', updateDisplayDirty);
+  v.addEventListener('change', updateDisplayDirty);
+  $('displayRevert').onclick = () => { fillDisplay(); toast('已撤销未保存的更改', 'info'); };
+  $('displaySave').onclick = e => run(e.currentTarget, async () => {
+    const diff = displayDiff();
+    if (!Object.keys(diff).length) { toast('没有需要保存的更改', 'info'); return {}; }
+    const msg = validateDisplay(diff);
+    if (msg) throw new Error('校验未通过：' + msg + '（已阻止提交，避免逐字段部分生效）');
+    state.display = await api(V + '/display', { method: 'PATCH', body: diff });
+    fillDisplay(); renderDisplayReadonly(); renderNav();
+    return state.display;
+  }, '显示配置已保存（仅提交变更字段）');
+  $('reloadDisplay').onclick = e => run(e.currentTarget, async () => {
+    state.display = await api(V + '/display');
+    fillDisplay(); renderDisplayReadonly(); renderNav();
+    return state.display;
+  }, '已重新读取显示配置');
+  $('screenRefresh').onclick = e => run(e.currentTarget, async () => {
+    state.screen = await api(V + '/display/screen'); renderScreen(); return state.screen;
+  });
+  $('screenAuto').addEventListener('change', e => {
+    if (state.screenTimer) { clearInterval(state.screenTimer); state.screenTimer = null; }
+    if (e.target.checked) {
+      const tick = async () => { if (!state.connected) return; try { state.screen = await api(V + '/display/screen'); renderScreen(); } catch (_) {} };
+      tick(); state.screenTimer = setInterval(tick, 1000);
+    }
+  });
+}
+function bindApps() {
+  $('prevApp').onclick = e => run(e.currentTarget, async () => { state.apps = await api(V + '/apps/previous', { method: 'POST' }); renderApps(); renderNav(); return state.apps; }, '已切到上一个应用');
+  $('nextApp').onclick = e => run(e.currentTarget, async () => { state.apps = await api(V + '/apps/next', { method: 'POST' }); renderApps(); renderNav(); return state.apps; }, '已切到下一个应用');
+  $('setActiveApp').onclick = e => run(e.currentTarget, async () => {
+    const name = $('activeAppSelect').value; if (!name) throw new Error('请选择一个启用的应用');
+    state.apps = await api(V + '/apps/active', { method: 'PUT', body: { name, fast: $('fastSwitch').checked } });
+    renderApps(); renderNav(); return state.apps;
+  }, '应用已切换');
+  $('appOrderList').addEventListener('click', e => {
+    const btn = e.target.closest('button[data-act]');
+    const item = e.target.closest('.order-item');
+    if (!item) return;
+    const name = item.dataset.name;
+    if (btn && (btn.dataset.act === 'up' || btn.dataset.act === 'down')) {
+      const i = state.orderDraft.indexOf(name), j = btn.dataset.act === 'up' ? i - 1 : i + 1;
+      if (j < 0 || j >= state.orderDraft.length) return;
+      [state.orderDraft[i], state.orderDraft[j]] = [state.orderDraft[j], state.orderDraft[i]];
+      renderOrderList(); return;
+    }
+    if (!btn) selectApp(name);
+  });
+  $('appOrderList').addEventListener('keydown', e => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('order-item')) { e.preventDefault(); selectApp(e.target.dataset.name); }
+  });
+  $('appOrderList').addEventListener('change', e => {
+    const cb = e.target.closest('input[data-act="toggle"]'); if (!cb) return;
+    const name = cb.closest('.order-item').dataset.name;
+    const left = Object.values(state.enabledDraft).filter(Boolean).length;
+    if (!cb.checked && left <= 1) { cb.checked = true; toast('至少要保留一个启用的应用（不允许全禁）', 'warn'); return; }
+    state.enabledDraft[name] = cb.checked;
+    renderOrderList();
+  });
+  $('resetAppOrder').onclick = () => { state.orderDraft = null; state.enabledDraft = null; renderOrderList(); toast('已放弃顺序与开关的更改', 'info'); };
+  $('saveAppOrder').onclick = e => run(e.currentTarget, async () => {
+    const order = state.orderDraft.slice();
+    const disabled = order.filter(n => !state.enabledDraft[n]);
+    if (disabled.length === order.length) throw new Error('不能把应用全部停用');
+    state.apps = await api(V + '/apps/order', { method: 'PUT', body: { order, disabled } });
+    state.orderDraft = null; state.enabledDraft = null;
+    renderApps(); renderNav(); return state.apps;
+  }, '轮换顺序与开关已保存');
+  $('reloadApps').onclick = e => run(e.currentTarget, async () => {
+    state.apps = await api(V + '/apps');
+    state.orderDraft = null; state.enabledDraft = null;
+    await loadAppSettings(); renderApps(); renderNav(); return state.apps;
+  }, '已重新读取应用列表');
+  $('saveAppDuration').onclick = e => run(e.currentTarget, async () => {
+    const name = state.selectedApp; if (!name) throw new Error('请先选中一个应用');
+    const raw = $('appDuration').value.trim();
+    const v = raw === '' ? null : Number(raw);
+    if (v !== null && v !== 0 && (!Number.isInteger(v) || v < 1000 || v > 60000)) throw new Error('单独时长必须是 1000..60000 ms，0 或留空表示清除覆盖');
+    state.apps = await api(V + '/apps/' + encodeURIComponent(name) + '/duration', { method: 'PUT', body: { durationMs: v === 0 ? null : v } });
+    renderApps(); return state.apps;
+  }, '单独显示时长已保存');
+  $('clearAppDuration').onclick = e => run(e.currentTarget, async () => {
+    const name = state.selectedApp; if (!name) throw new Error('请先选中一个应用');
+    state.apps = await api(V + '/apps/' + encodeURIComponent(name) + '/duration', { method: 'PUT', body: { durationMs: null } });
+    renderApps(); return state.apps;
+  }, '已恢复跟随全局时长');
+  $('saveAppSettings').onclick = e => run(e.currentTarget, async () => {
+    const name = state.selectedApp; if (!name) throw new Error('请先选中一个应用');
+    const defs = APP_SETTINGS[name] || []; if (!defs.length) throw new Error(name + ' 没有可配置项');
+    const body = {};
+    for (const d of defs) {
+      const reset = $$('#appSettingsBody input[data-reset]').find(x => x.dataset.reset === d.key);
+      if (reset && reset.checked) { body[d.key] = null; continue; }
+      const hex = $$('#appSettingsBody input[data-hex]').find(x => x.dataset.hex === d.key);
+      const col = $$('#appSettingsBody input[data-color]').find(x => x.dataset.color === d.key);
+      const c = normColor(hex ? hex.value : '') || normColor(col ? col.value : '');
+      if (!c) throw new Error(d.key + ' 颜色格式非法（需 #RRGGBB 等）');
+      body[d.key] = c;
+    }
+    state.appSettings = await api(V + '/apps/' + encodeURIComponent(name) + '/settings', { method: 'PATCH', body });
+    state.appSettingsError = false; renderAppSettings();
+    return state.appSettings;
+  }, '逐应用颜色设置已保存');
+  $('reloadAppSettings').onclick = async e => { await run(e.currentTarget, loadAppSettings); renderAppSettings(); };
+}
+function bindWeather() {
+  $('wText').addEventListener('input', () => {
+    const n = bytes($('wText').value);
+    $('wTextBytes').textContent = n + ' / 48 字节' + (n > 48 ? ' · 超出上限' : '') + ' · 显式传空串 "" 可清掉自定义文字';
+    $('wTextBytes').style.color = n > 48 ? 'var(--danger)' : '';
+  });
+  $('reloadWeather').onclick = e => run(e.currentTarget, async () => {
+    try { state.weather = await api(V + '/apps/Weather'); state.weatherAvailable = true; }
+    catch (err) { state.weather = null; state.weatherAvailable = err.status !== 404; throw err; }
+    renderWeather(); renderNav(); return state.weather;
+  }, '已重新读取天气状态');
+  $('saveWeatherConfig').onclick = e => run(e.currentTarget, async () => {
+    const body = {
+      lat: $('wLat').value === '' ? null : Number($('wLat').value),
+      lon: $('wLon').value === '' ? null : Number($('wLon').value),
+      autoUpdate: $('wAuto').checked,
+      intervalMin: Number($('wInterval').value)
+    };
+    if (body.lat === null || body.lon === null) throw new Error('经纬度必须成对出现');
+    if (body.lat < -90 || body.lat > 90 || body.lon < -180 || body.lon > 180) throw new Error('lat -90..90 / lon -180..180');
+    if (!Number.isInteger(body.intervalMin) || body.intervalMin < 1 || body.intervalMin > 180) throw new Error('intervalMin 必须 1..180');
+    state.weather = await api(V + '/apps/Weather/config', { method: 'PUT', body });
+    renderWeather(); return state.weather;
+  }, '天气拉取配置已保存');
+  $('refreshWeatherNow').onclick = e => run(e.currentTarget, async () => {
+    state.weather = await api(V + '/apps/Weather/refresh', { method: 'POST' });
+    renderWeather(); return state.weather;
+  }, '已请求拉取（异步，稍后刷新查看 lastFetchOk）');
+  $('pushWeatherData').onclick = e => run(e.currentTarget, async () => {
+    const body = {};
+    if ($('wTemp').value.trim() !== '') body.temp = Number($('wTemp').value);
+    if ($('wCode').value.trim() !== '') body.code = Number($('wCode').value);
+    if ($('wText').value !== '') body.text = $('wText').value;
+    if (!Object.keys(body).length) throw new Error('至少给 temp / code / text 中的一个');
+    if ('text' in body && bytes(body.text) > 48) throw new Error('text 超过 48 UTF-8 字节');
+    if ('code' in body && (!Number.isInteger(body.code) || body.code < 0 || body.code > 99)) throw new Error('WMO code 必须 0..99');
+    state.weather = await api(V + '/apps/Weather/data', { method: 'PUT', body });
+    renderWeather(); renderNav(); return state.weather;
+  }, '天气数据已推送（source=manual）');
+  $('clearWeatherText').onclick = e => run(e.currentTarget, async () => {
+    state.weather = await api(V + '/apps/Weather/data', { method: 'PUT', body: { text: '' } });
+    $('wText').value = ''; $('wText').dispatchEvent(new Event('input'));
+    renderWeather(); return state.weather;
+  }, '已清掉自定义文字');
+  $('saveAllWeatherIcons').onclick = e => run(e.currentTarget, () => saveWeatherIcons(e.currentTarget), '天气图标绑定已保存');
+  $('weatherIconRows').addEventListener('click', e => {
+    const b = e.target.closest('button[data-wisave]'); if (!b) return;
+    run(b, () => saveWeatherIcons(b, b.dataset.wisave), '已保存 ' + b.dataset.wisave + ' 的图标绑定');
+  });
+  $('wmoTable').innerHTML = WEATHER_TYPES.map(t => `<tr><td><code>${t.key}</code> ${t.label}</td><td><code>${t.word}</code></td><td><span class="wi-dot" style="background:${t.color};display:inline-block;margin-right:6px"></span>${t.color}</td><td>${esc(t.codes)}</td></tr>`).join('');
+}
+function bindIcons() {
+  $('iconFile').addEventListener('change', async e => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) { state.uploadBuffer = null; renderNciInfo(); return; }
+    state.uploadBuffer = await f.arrayBuffer();
+    const guess = f.name.replace(/\.nci$/i, '').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 31);
+    if (!$('iconUploadName').value.trim()) $('iconUploadName').value = guess;
+    renderNciInfo();
+  });
+  $('uploadIconBtn').onclick = e => run(e.currentTarget, async () => {
+    const name = $('iconUploadName').value.trim();
+    if (!/^[A-Za-z0-9_-]{1,31}$/.test(name)) throw new Error('图标名只能含 A-Z a-z 0-9 _ -，长度 1..31，且不带 .nci 后缀');
+    if (!state.uploadBuffer) throw new Error('请先选择 .nci 文件');
+    const r = inspectNci2(state.uploadBuffer);
+    if (r.meta && r.meta.size > 32768) throw new Error('图标超过 32768 字节上限');
+    if (!r.ok) throw new Error('NCI2 预检未通过：' + r.errors.join('；'));
+    const res = await api(V + '/icons/' + encodeURIComponent(name), { method: 'PUT', body: state.uploadBuffer, contentType: 'octet' });
+    await reloadIcons(null);
+    return res;
+  }, '图标已上传（同名覆盖，绑定关系不变）');
+  $('reloadIcons').onclick = e => reloadIcons(e.currentTarget);
+  $('storedList').addEventListener('click', e => {
+    const b = e.target.closest('button[data-del]'); if (!b) return;
+    const name = b.dataset.del;
+    if (!confirm('确定删除图标「' + name + '」？\n\n删除会自动解绑：所有引用它的 app 立即回到 defaultIcon，天气绑定也会清除。此操作不可撤销。')) return;
+    run(b, async () => {
+      await api(V + '/icons/' + encodeURIComponent(name), { method: 'DELETE' });
+      try { state.icons = await api(V + '/icons'); } catch (_) {}
+      try { state.apps = await api(V + '/apps'); } catch (_) {}
+      try { state.weather = await api(V + '/apps/Weather'); } catch (_) {}
+      renderIcons(); renderApps(); renderWeather(); renderNav();
+      return { ok: true };
+    }, '已删除图标 ' + name + ' 并自动解绑');
+  });
+}
+function bindNotification() {
+  bindColorPair('ntColor', 'ntColorHex');
+  $('ntText').addEventListener('input', () => {
+    const n = bytes($('ntText').value);
+    $('ntTextBytes').textContent = n + ' / 160 字节' + (n > 160 ? ' · 超出上限' : '');
+    $('ntTextBytes').style.color = n > 160 ? 'var(--danger)' : '';
+  });
+  $('ntHold').addEventListener('change', () => { $('ntDuration').disabled = $('ntHold').checked; });
+  $('reloadNotification').onclick = e => run(e.currentTarget, async () => {
+    state.notifications = await api(V + '/notifications'); renderNotification(); renderNav(); return state.notifications;
+  }, '');
+  $('dismissNotification').onclick = e => run(e.currentTarget, async () => {
+    await api(V + '/notifications/active', { method: 'DELETE' });
+    state.notifications = await api(V + '/notifications');
+    renderNotification(); renderNav(); return state.notifications;
+  }, '当前通知已关闭');
+  $('sendNotification').onclick = e => run(e.currentTarget, async () => {
+    const text = $('ntText').value;
+    if (!text.trim()) throw new Error('通知内容不能为空');
+    const n = bytes(text); if (n < 1 || n > 160) throw new Error('通知内容必须 1..160 UTF-8 字节（当前 ' + n + '）');
+    const dur = Number($('ntDuration').value);
+    if (!Number.isInteger(dur) || dur < 0 || (dur > 0 && dur < 500) || dur > 600000) throw new Error('durationMs 必须为 0 或 500..600000');
+    const color = normColor($('ntColorHex').value);
+    if (!color) throw new Error('textColor 格式非法');
+    const body = { text, name: $('ntName').value.trim(), durationMs: dur, textColor: color, hold: $('ntHold').checked };
+    state.notifications = await api(V + '/notifications', { method: 'POST', body });
+    renderNotification(); renderNav(); return state.notifications;
+  }, '通知已发送');
+}
+function bindSystem() {
+  $('newAuthEnabled').addEventListener('change', () => {
+    $('newAuthText').textContent = $('newAuthEnabled').checked ? '开启（所有 /api/v1/* 需令牌）' : '关闭（同网段任何人可调用）';
+  });
+  $('reloadSystem').onclick = e => run(e.currentTarget, async () => {
+    state.system = await api(V + '/system');
+    renderSystem(); renderNav(); return state.system;
+  }, '已重新读取鉴权状态');
+  $('saveSystem').onclick = e => run(e.currentTarget, async () => {
+    const body = {}, t = $('newToken').value.trim(), cur = !!(state.system || {}).apiAuthEnabled, want = $('newAuthEnabled').checked;
+    if (t) { if (t.length < 8 || t.length > 32) throw new Error('令牌必须 8..32 字符'); body.apiToken = t; }
+    if (want !== cur) body.apiAuthEnabled = want;
+    if (!Object.keys(body).length) throw new Error('没有需要提交的更改');
+    if (want && !t && !(state.system || {}).apiTokenSet) throw new Error('开启鉴权前必须先设置令牌（8..32 字符）');
+    if (want && !t && !$('token').value.trim()) toast('提示：当前未填写令牌，若设备上已设置过令牌请填到顶部，否则后续请求会返回 401', 'warn', 7000);
+    state.system = await api(V + '/system', { method: 'PUT', body });
+    if (state.capabilities) state.capabilities.auth = deep(state.system);
+    if (t) { $('token').value = t; if ($('rememberToken').checked) persist(); }
+    $('newToken').value = '';
+    renderSystem(); renderNav(); return state.system;
+  }, '鉴权配置已更新（立刻生效）');
+}
+function bindBackup() {
+  $('exportSnapshot').onclick = e => run(e.currentTarget, async () => {
+    const snap = await buildSnapshot();
+    const blob = new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'cuckoo-snapshot-' + new Date().toISOString().slice(0, 10) + '.json';
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    state.snapshot = snap;
+    return snap;
+  }, '快照已导出');
+  $('copyCurl').onclick = e => run(e.currentTarget, async () => {
+    const snap = state.snapshot || await buildSnapshot();
+    const text = snapshotCurl(snap);
+    try { await navigator.clipboard.writeText(text); }
+    catch (_) {
+      const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta);
+      ta.select(); document.execCommand('copy'); ta.remove();
+    }
+    return { ok: true };
+  }, 'curl 还原脚本已复制到剪贴板（记得替换设备地址）');
+  $('importFile').addEventListener('change', async e => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    try {
+      const s = JSON.parse(await f.text());
+      if (!s || (!s.display && !s.apps)) throw new Error('不是有效的 Cuckoo 快照（缺少 display / apps）');
+      state.snapshot = s;
+      $('importPreview').innerHTML = `<div class="alert ok">${ico('check')}<span>已载入：${esc(f.name)} · ${(s.apps && s.apps.apps ? s.apps.apps.length : 0)} 个应用 · ${Object.keys(s.settings || {}).length} 份应用设置 · 导出于 ${esc((s._meta || {}).exportedAt || '未知时间')}</span></div>`;
+      $('applySnapshot').disabled = false;
+      $('importLog').innerHTML = ''; $('importLog').style.display = 'none';
+    } catch (err) {
+      state.snapshot = null; $('applySnapshot').disabled = true;
+      $('importPreview').innerHTML = alertHtml('danger', '解析失败：' + esc(err.message));
+    }
+  });
+  $('applySnapshot').onclick = e => run(e.currentTarget, async () => {
+    const s = state.snapshot; if (!s) throw new Error('请先选择快照文件');
+    const log = $('importLog'); log.innerHTML = ''; log.style.display = 'block';
+    let ok = 0, bad = 0;
+    const step = async (label, fn) => {
+      try { await fn(); ok++; logLine('ok', '✓ ' + label); }
+      catch (err) { bad++; logLine('bad', '✗ ' + label + ' → ' + err.message); }
+    };
+    logLine('dim', '按文档 §13 顺序应用：图标绑定 → 轮换 → 时长 → 应用设置 → 天气 → display');
+    for (const a of ((s.apps || {}).apps || [])) {
+      if (a.icon && a.defaultIcon !== null && a.name !== 'Weather')
+        await step('绑定 ' + a.name + ' → ' + a.icon, () => api(V + '/apps/' + encodeURIComponent(a.name) + '/icon', { method: 'PUT', body: { icon: a.icon } }));
+    }
+    const apps = (s.apps || {}).apps || [];
+    if (apps.length) await step('轮换顺序与停用表', () => api(V + '/apps/order', { method: 'PUT', body: { order: apps.map(x => x.name), disabled: apps.filter(x => !x.enabled).map(x => x.name) } }));
+    for (const a of apps) if (a.durationMs != null) await step(a.name + ' 单独时长 ' + a.durationMs, () => api(V + '/apps/' + encodeURIComponent(a.name) + '/duration', { method: 'PUT', body: { durationMs: a.durationMs } }));
+    for (const [name, cfg] of Object.entries(s.settings || {})) if (cfg && Object.keys(cfg).length) await step(name + ' 颜色设置', () => api(V + '/apps/' + encodeURIComponent(name) + '/settings', { method: 'PATCH', body: cfg }));
+    const w = s.weather || {};
+    if (w.lat != null && w.lon != null) await step('天气拉取配置', () => api(V + '/apps/Weather/config', { method: 'PUT', body: { lat: w.lat, lon: w.lon, autoUpdate: !!w.autoUpdate, intervalMin: w.intervalMin || 10 } }));
+    for (const [k, v] of Object.entries(w.icons || {}).filter(([, x]) => x))
+      await step('天气图标 ' + k + ' → ' + v, () => api(V + '/apps/Weather/icons', { method: 'PUT', body: { [k]: v } }));
+    if (s.display) {
+      const body = {}; DISPLAY_FIELDS.forEach(k => { if (k in s.display) body[k] = s.display[k]; });
+      await step('PATCH /display（' + Object.keys(body).length + ' 个字段）', () => api(V + '/display', { method: 'PATCH', body }));
+    }
+    logLine('dim', `完成：${ok} 项成功，${bad} 项失败。正在刷新设备状态…`);
+    await refreshAll();
+    if (bad) throw new Error('还原有 ' + bad + ' 项失败，详见下方日志');
+    return { ok, bad };
+  }, '快照已应用');
+}
+
+/* ---------------- 启动 ---------------- */
+function init() {
+  loadConn();
+  bindNav(); bindConn(); bindDisplay(); bindApps(); bindWeather(); bindIcons();
+  bindNotification(); bindSystem(); bindBackup();
+  updateDisplayDirty();
+  toggleViews();
+  const h = (location.hash || '').replace('#', '');
+  go(h && $('view-' + h) ? h : 'display');
+  updateChannel();
+  ensureProxy();
+}
+init();
+</script>
+</body>
+</html>

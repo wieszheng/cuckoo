@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#FFEDF3FB</color>
+    <color name="dawn_surface">#FFEDF3FB</color>
+    <color name="dawn_deep">#FFDCE8F6</color>
+    <color name="matrix_bg">#FF050609</color>
+</resources>

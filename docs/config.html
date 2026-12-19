@@ -1,0 +1,2132 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Cuckoo 设备配置台 · API v0.1.0</title>
+<!--
+  Cuckoo 设备配置台 — 设计交付物
+  依据 docs/API.md (firmware 0.1.0, 契约同步至 2026-11-11) 设计。
+  零依赖单文件：可直接双击打开（演示模式），或填入设备地址切换到实时模式；
+  亦可 gzip 内嵌进 ESP32。所有写操作严格按文档端点与请求体语义发出。
+-->
+<style>
+/* ===== 1. Design tokens ================================================= */
+:root{
+  color-scheme:dark;
+  /* 背景层次：深空仪表台，唯一发光焦点留给 LED 预览 */
+  --bg:#080c12; --bg-2:#0b111a; --surface:#111a25; --surface-2:#16212e; --surface-3:#1c2a39;
+  --line:#243244; --line-strong:#35495f;
+  --text:#e8eef6; --dim:#9dacbe; --faint:#708198;
+  /* 强调色取自设备出厂色板（API.md §6.8） */
+  --amber:#ffb43d;        /* Weather #FFAA33 */
+  --cyan:#38b6ff;         /* Date    #00AAFF */
+  --mint:#3ce0a8;         /* Counter #00FFAA */
+  --red:#ff7070;
+  --amber-soft:rgba(255,180,61,.12); --cyan-soft:rgba(56,182,255,.12);
+  --mint-soft:rgba(60,224,168,.12); --red-soft:rgba(255,112,112,.12);
+  --on-accent:#12100a;
+  --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Consolas,"Liberation Mono",monospace;
+  /* spacing scale 4 / 8 / 12 / 16 / 24 / 32 / 48 */
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px;
+  --r-sm:6px; --r:10px; --r-lg:14px;
+  --fs-11:11px; --fs-12:12px; --fs-13:13px; --fs-15:15px; --fs-18:18px; --fs-24:24px;
+  --shadow:0 12px 32px rgba(0,0,0,.34);
+  --ease:160ms cubic-bezier(.2,.7,.3,1);
+}
+*,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none!important}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:var(--fs-13)/1.6 var(--sans);-webkit-font-smoothing:antialiased;
+  background-image:radial-gradient(900px 480px at 12% -12%,rgba(56,182,255,.06),transparent 70%),
+    radial-gradient(760px 420px at 96% 0%,rgba(255,180,61,.05),transparent 70%),
+    linear-gradient(rgba(120,160,210,.022) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(120,160,210,.022) 1px,transparent 1px);
+  background-size:auto,auto,32px 32px,32px 32px;background-attachment:fixed}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:var(--cyan)}
+h1,h2,h3,h4,p{margin:0}
+h1{font-size:var(--fs-24);font-weight:680;letter-spacing:-.02em;line-height:1.25}
+h2{font-size:var(--fs-15);font-weight:640;letter-spacing:-.01em}
+h3{font-size:var(--fs-13);font-weight:640}
+code,.mono{font-family:var(--mono);font-size:var(--fs-12);font-variant-numeric:tabular-nums}
+code{padding:1px 5px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-3);color:var(--cyan)}
+:focus-visible{outline:2px solid var(--cyan);outline-offset:2px;border-radius:var(--r-sm)}
+::selection{background:rgba(56,182,255,.28)}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* ===== 2. Primitives ==================================================== */
+.topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:var(--s5);flex-wrap:wrap;
+  padding:var(--s3) var(--s6);border-bottom:1px solid var(--line);background:rgba(8,12,18,.9);backdrop-filter:blur(14px)}
+.brand{display:flex;align-items:center;gap:var(--s3);min-width:180px}
+.brand-mark{display:grid;grid-template-columns:repeat(4,4px);grid-template-rows:repeat(2,4px);gap:2px;padding:7px;border:1px solid var(--line-strong);border-radius:var(--r-sm);background:var(--surface-2)}
+.brand-mark i{width:4px;height:4px;border-radius:1px;background:var(--faint)}
+.brand-mark i:nth-child(1),.brand-mark i:nth-child(6){background:var(--amber);box-shadow:0 0 6px var(--amber)}
+.brand-mark i:nth-child(3),.brand-mark i:nth-child(8){background:var(--cyan)}
+.brand-txt strong{display:block;font-size:var(--fs-15);letter-spacing:.14em;line-height:1.2}
+.brand-txt span{display:block;font:10px/1.4 var(--mono);color:var(--faint);letter-spacing:.08em}
+.conn{display:flex;align-items:center;gap:var(--s2);flex:1;min-width:300px;flex-wrap:wrap}
+.conn label{display:flex;align-items:center;gap:6px;font-size:var(--fs-11);color:var(--faint)}
+.input,.select,.textarea{width:100%;min-height:34px;padding:6px 10px;background:var(--bg-2);border:1px solid var(--line);
+  border-radius:var(--r-sm);transition:border-color var(--ease),background var(--ease)}
+.input:hover,.select:hover,.textarea:hover{border-color:var(--line-strong)}
+.input:focus,.select:focus,.textarea:focus{border-color:var(--cyan);outline:none;box-shadow:0 0 0 3px var(--cyan-soft)}
+.input:disabled,.select:disabled{opacity:.5;cursor:not-allowed}
+.input.mono,.select.mono{font-family:var(--mono);font-size:var(--fs-12)}
+.textarea{min-height:70px;resize:vertical}
+.select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%);
+  background-position:calc(100% - 15px) 15px,calc(100% - 10px) 15px;background-size:5px 5px;background-repeat:no-repeat;padding-right:28px}
+.conn .input{width:230px}
+.conn .input.token{width:150px}
+.conn .select.mode{width:170px;min-height:34px}
+.conn label:has(#host[disabled]){opacity:.55}
+#connHint[hidden]{display:none}
+.status{display:flex;align-items:center;gap:var(--s3);margin-left:auto}
+.status-pill{display:inline-flex;align-items:center;gap:7px;padding:5px 10px;border:1px solid var(--line);border-radius:999px;
+  font:11px var(--mono);color:var(--dim);background:var(--surface)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--faint);flex:none}
+.status-pill[data-live="true"] .dot{background:var(--mint);box-shadow:0 0 8px var(--mint)}
+.status-pill[data-live="true"]{color:var(--mint);border-color:rgba(60,224,168,.35)}
+.status-pill[data-live="demo"] .dot{background:var(--amber);box-shadow:0 0 8px var(--amber)}
+.status-pill[data-live="demo"]{color:var(--amber);border-color:rgba(255,180,61,.3)}
+.status-pill[data-live="error"] .dot{background:var(--red)}
+.status-pill[data-live="error"]{color:var(--red);border-color:rgba(255,112,112,.35)}
+.ver{font:11px var(--mono);color:var(--faint)}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:34px;padding:6px 13px;
+  border:1px solid var(--line-strong);border-radius:var(--r-sm);background:var(--surface-2);color:var(--text);
+  font-size:var(--fs-12);font-weight:560;white-space:nowrap;transition:background var(--ease),border-color var(--ease),transform var(--ease)}
+.btn:hover{background:var(--surface-3);border-color:var(--cyan)}
+.btn:active{transform:translateY(1px)}
+.btn:disabled,.btn.busy{opacity:.55;cursor:not-allowed;transform:none}
+.btn-primary{background:var(--amber);border-color:var(--amber);color:var(--on-accent);font-weight:680}
+.btn-primary:hover{background:#ffc35f;border-color:#ffc35f}
+.btn-ghost{background:transparent;border-color:var(--line)}
+.btn-danger{color:var(--red);border-color:rgba(255,112,112,.4);background:var(--red-soft)}
+.btn-danger:hover{background:rgba(255,112,112,.2);border-color:var(--red)}
+.btn-sm{min-height:28px;padding:4px 9px;font-size:var(--fs-11)}
+.btn-row{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}
+.btn .spin{width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.badge,.pill,.endpoint,.chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;
+  font:10.5px/1.6 var(--mono);white-space:nowrap}
+.endpoint{color:var(--cyan);background:var(--cyan-soft);border:1px solid rgba(56,182,255,.22)}
+.pill{color:var(--dim);background:var(--surface-3);border:1px solid var(--line)}
+.chip{color:var(--amber);background:var(--amber-soft);border:1px solid rgba(255,180,61,.25)}
+.chip.ok{color:var(--mint);background:var(--mint-soft);border-color:rgba(60,224,168,.25)}
+.chip.off{color:var(--faint);background:var(--surface-3);border-color:var(--line)}
+.hint{font-size:var(--fs-11);color:var(--faint);line-height:1.55}
+.sub{font-size:var(--fs-12);color:var(--dim)}
+.muted{color:var(--dim)}
+.eyebrow{font:10.5px var(--mono);letter-spacing:.14em;color:var(--faint);text-transform:uppercase;margin-bottom:6px}
+
+/* ===== 3. Shell ========================================================= */
+.shell{display:grid;grid-template-columns:216px minmax(0,1fr);gap:var(--s6);max-width:1500px;margin:0 auto;padding:var(--s6)}
+.sidenav{position:sticky;top:80px;align-self:start;display:flex;flex-direction:column;gap:2px}
+.nav-label{font:10px var(--mono);letter-spacing:.14em;color:var(--faint);padding:var(--s3) var(--s3) var(--s2);text-transform:uppercase}
+.nav-btn{display:flex;align-items:center;gap:10px;width:100%;padding:9px 12px;text-align:left;border:1px solid transparent;
+  border-radius:var(--r-sm);background:transparent;color:var(--dim);font-size:var(--fs-13);transition:all var(--ease)}
+.nav-btn:hover{background:var(--surface);color:var(--text)}
+.nav-btn[aria-current="page"]{background:var(--amber-soft);border-color:rgba(255,180,61,.24);color:var(--amber);font-weight:620}
+.nav-btn .ico{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.nav-btn .num{margin-left:auto;font:10px var(--mono);color:var(--faint)}
+.nav-btn[aria-current="page"] .num{color:var(--amber)}
+.side-foot{margin-top:var(--s5);padding:var(--s3);border:1px solid var(--line);border-radius:var(--r);background:var(--surface);font-size:var(--fs-11);color:var(--faint);line-height:1.6}
+.side-foot strong{display:block;color:var(--dim);font-weight:600;margin-bottom:4px}
+main{min-width:0}
+.view{animation:fade var(--ease) both}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.view-head{display:flex;align-items:flex-end;justify-content:space-between;gap:var(--s4);flex-wrap:wrap;margin-bottom:var(--s5)}
+.view-head p{margin-top:7px;color:var(--dim);font-size:var(--fs-12);max-width:70ch}
+
+.grid{display:grid;gap:var(--s4)}
+.grid-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.hero{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(280px,1fr);gap:var(--s4);align-items:start}
+.stack{display:flex;flex-direction:column;gap:var(--s4)}
+.card{padding:var(--s5);border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface);box-shadow:var(--shadow)}
+.card-head{display:flex;align-items:center;gap:var(--s3);flex-wrap:wrap;margin-bottom:var(--s4)}
+.card-head .endpoint{margin-left:auto}
+.card-head h2{margin-right:var(--s2)}
+.card-body{padding-top:var(--s2)}
+
+/* ===== 4. LED preview (visual anchor) ================================== */
+.led-card{background:linear-gradient(180deg,#0d1621,var(--surface) 60%)}
+.led-stage{padding:var(--s5);border:1px solid #1b2b3c;border-radius:var(--r);background:#05080d;
+  box-shadow:inset 0 0 60px rgba(0,0,0,.8),0 0 0 1px rgba(56,182,255,.05)}
+.led-stage canvas{display:block;width:100%;height:auto;aspect-ratio:4/1;border-radius:3px}
+.led-foot{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);flex-wrap:wrap;margin-top:var(--s3);font:11px var(--mono);color:var(--faint)}
+.inline{display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--dim)}
+input[type="checkbox"]{accent-color:var(--amber);width:15px;height:15px;cursor:pointer}
+input[type="range"]{width:100%;accent-color:var(--amber);cursor:pointer}
+input[type="color"]{width:44px;height:32px;padding:2px;background:var(--bg-2);border:1px solid var(--line);border-radius:var(--r-sm);cursor:pointer}
+
+/* ===== 5. Data display ================================================= */
+.kv{display:grid;grid-template-columns:minmax(110px,auto) minmax(0,1fr);gap:0;font-size:var(--fs-12)}
+.kv dt,.kv dd{margin:0;padding:8px 0;border-bottom:1px solid var(--line)}
+.kv dt{color:var(--faint);padding-right:var(--s4)}
+.kv dd{font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--text);text-align:right;word-break:break-all}
+.kv dt:last-of-type,.kv dd:last-of-type{border-bottom:0}
+.metric{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s3)}
+.metric-item{padding:var(--s3);border:1px solid var(--line);border-radius:var(--r);background:var(--bg-2)}
+.metric-item span{display:block;font-size:var(--fs-11);color:var(--faint)}
+.metric-item strong{display:block;margin-top:3px;font:600 var(--fs-18)/1.3 var(--mono);color:var(--text)}
+.metric-item strong.amber{color:var(--amber)} .metric-item strong.cyan{color:var(--cyan)} .metric-item strong.mint{color:var(--mint)}
+
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:var(--s4)}
+.field:last-child{margin-bottom:0}
+.field-label{display:flex;align-items:baseline;gap:var(--s2);flex-wrap:wrap;font-size:var(--fs-12);font-weight:560}
+.field-label code{font-weight:400}
+.field-label .req{color:var(--red)}
+.field-hint{font-size:var(--fs-11);color:var(--faint)}
+.field-row{display:flex;align-items:center;gap:var(--s3)}
+.field-row .input{flex:1}
+.unit{font:11px var(--mono);color:var(--faint);white-space:nowrap}
+.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 var(--s5)}
+.form-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.switch-row{display:flex;align-items:center;justify-content:space-between;gap:var(--s4);padding:var(--s3) 0;border-bottom:1px solid var(--line)}
+.switch-row:last-child{border-bottom:0}
+.switch-row .t{font-size:var(--fs-12);font-weight:560}
+.switch-row .d{font-size:var(--fs-11);color:var(--faint)}
+.switch{position:relative;width:38px;height:21px;flex:none}
+.switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;z-index:2}
+.switch .track{position:absolute;inset:0;border-radius:999px;background:var(--surface-3);border:1px solid var(--line-strong);transition:background var(--ease)}
+.switch .track::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:var(--faint);transition:transform var(--ease),background var(--ease)}
+.switch input:checked+.track{background:var(--amber-soft);border-color:var(--amber)}
+.switch input:checked+.track::after{transform:translateX(17px);background:var(--amber)}
+.switch input:focus-visible+.track{outline:2px solid var(--cyan);outline-offset:2px}
+
+.alert{display:flex;gap:10px;padding:var(--s3) var(--s4);border:1px solid var(--line);border-left:3px solid var(--faint);
+  border-radius:var(--r-sm);background:var(--bg-2);font-size:var(--fs-11);color:var(--dim);line-height:1.65}
+.alert .ico{width:15px;height:15px;flex:none;margin-top:2px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.alert.warn{border-left-color:var(--amber);background:var(--amber-soft);color:#e9c98d}
+.alert.info{border-left-color:var(--cyan);background:var(--cyan-soft);color:#a9d5f5}
+.alert.danger{border-left-color:var(--red);background:var(--red-soft);color:#f3b4b4}
+.alert.ok{border-left-color:var(--mint);background:var(--mint-soft);color:#a9e5cd}
+
+.table{width:100%;border-collapse:collapse;font-size:var(--fs-12)}
+.table th,.table td{padding:9px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+.table th{color:var(--faint);font-weight:560;font-size:var(--fs-11);white-space:nowrap}
+.table td{color:var(--dim)}
+.table tr:last-child td{border-bottom:0}
+.table td code{white-space:nowrap}
+
+.list{display:flex;flex-direction:column;gap:var(--s2)}
+.row{display:flex;align-items:center;gap:var(--s3);padding:var(--s3);border:1px solid var(--line);border-radius:var(--r);background:var(--bg-2);flex-wrap:wrap}
+.row.is-off{opacity:.62}
+.row .grow{flex:1;min-width:120px}
+.row .name{font-size:var(--fs-13);font-weight:600}
+.row .meta{font:10.5px var(--mono);color:var(--faint);margin-top:2px}
+.row .ctl{display:flex;align-items:center;gap:var(--s2)}
+.row .ctl .input{width:110px;min-height:28px;padding:3px 8px;font:11px var(--mono)}
+.row .ctl .select{width:150px;min-height:28px;padding:3px 24px 3px 8px;font:11px var(--mono);background-position:calc(100% - 14px) 12px,calc(100% - 9px) 12px}
+.empty{padding:var(--s6);text-align:center;border:1px dashed var(--line-strong);border-radius:var(--r);color:var(--faint);font-size:var(--fs-12)}
+.empty strong{display:block;color:var(--dim);margin-bottom:4px;font-size:var(--fs-13)}
+.swatch{width:12px;height:12px;border-radius:3px;border:1px solid rgba(255,255,255,.18);display:inline-block;vertical-align:-2px;margin-right:5px}
+.log{min-height:210px;max-height:320px;overflow:auto;display:flex;flex-direction:column;gap:2px;font:11px var(--mono)}
+.log-line{display:flex;gap:var(--s3);padding:5px 8px;border-radius:var(--r-sm);background:var(--bg-2)}
+.log-line .m{width:52px;flex:none;color:var(--cyan)}
+.log-line .p{flex:1;color:var(--dim);word-break:break-all}
+.log-line .s{width:70px;flex:none;text-align:right;color:var(--mint)}
+.log-line.bad .s{color:var(--red)}
+.log .empty{border:0;padding:var(--s4);flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center}
+
+.savebar{position:sticky;bottom:var(--s3);z-index:10;display:flex;align-items:center;gap:var(--s4);flex-wrap:wrap;
+  margin-top:var(--s4);padding:var(--s3) var(--s4);border:1px solid var(--line-strong);border-radius:var(--r);
+  background:rgba(22,33,46,.96);backdrop-filter:blur(10px);box-shadow:var(--shadow)}
+.savebar .count{font:11px var(--mono);color:var(--amber)}
+.savebar .btn{margin-left:auto}
+.byte-count{font:10.5px var(--mono);color:var(--faint);margin-left:auto}
+.byte-count.over{color:var(--red)}
+
+/* ===== 6. Toast & modal ================================================= */
+.toast-wrap{position:fixed;right:var(--s5);top:72px;bottom:auto;z-index:60;display:flex;flex-direction:column;gap:var(--s2);max-width:min(380px,calc(100vw - 32px))}
+.toast{display:flex;gap:10px;padding:var(--s3) var(--s4);border:1px solid var(--line-strong);border-left:3px solid var(--cyan);
+  border-radius:var(--r);background:var(--surface-2);box-shadow:var(--shadow);font-size:var(--fs-12);animation:slidein 200ms ease both}
+.toast.ok{border-left-color:var(--mint)} .toast.bad{border-left-color:var(--red)} .toast.warn{border-left-color:var(--amber)}
+.toast strong{display:block;font-size:var(--fs-12);margin-bottom:2px}
+.toast span{color:var(--dim);font-size:var(--fs-11);word-break:break-word}
+@keyframes slidein{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:none}}
+.modal-mask{position:fixed;inset:0;z-index:70;display:grid;place-items:center;padding:var(--s4);background:rgba(4,7,11,.72);backdrop-filter:blur(4px)}
+.modal{width:min(440px,100%);padding:var(--s5);border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--surface);box-shadow:var(--shadow)}
+.modal h2{margin-bottom:var(--s3)}
+.modal p{color:var(--dim);font-size:var(--fs-12);margin-bottom:var(--s5);line-height:1.7}
+.modal .btn-row{justify-content:flex-end}
+
+/* ===== 7. Responsive =================================================== */
+@media (max-width:1100px){.hero{grid-template-columns:1fr}.grid-3{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:900px){
+  .shell{grid-template-columns:1fr;gap:var(--s4);padding:var(--s4)}
+  .sidenav{position:static;flex-direction:row;overflow-x:auto;gap:var(--s1);padding-bottom:var(--s2);border-bottom:1px solid var(--line)}
+  .nav-label,.nav-btn .num,.side-foot{display:none}
+  .nav-btn{width:auto;flex:none;white-space:nowrap;padding:8px 12px}
+  .topbar{padding:var(--s3) var(--s4);gap:var(--s3)}
+  .status{margin-left:0}
+  .grid-2,.grid-3,.form-grid,.form-grid.three{grid-template-columns:1fr}
+  .conn .input,.conn .input.token{width:100%;min-width:180px}
+  .toast-wrap{top:136px;left:var(--s4);right:var(--s4);max-width:none}
+}
+@media (max-width:520px){.view-head h1{font-size:20px}.card{padding:var(--s4)}.led-stage{padding:var(--s3)}}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+<symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 22h8M12 18v4"/></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"/></symbol>
+<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M20 17H6a4 4 0 1 1 .8-7.9A6 6 0 0 1 18.5 11 3.5 3.5 0 0 1 20 17Z"/></symbol>
+<symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19a2 2 0 0 1 2-2h14V4H6a2 2 0 0 0-2 2v13ZM4 19a2 2 0 0 0 2 2h14v-4"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8M21 3v5h-5"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+<symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.3 6.3a9 9 0 1 0 11.4 0"/></symbol>
+<symbol id="i-prev" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v3h16v-3"/></symbol>
+<symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 21V9m0 0 4 4m-4-4L8 13M4 7V4h16v3"/></symbol>
+</defs></svg>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="brand-txt"><strong>CUCKOO</strong><span>DEVICE CONSOLE</span></div>
+  </div>
+  <div class="conn">
+    <label for="mode">连接方式
+      <select id="mode" class="select mono mode" aria-label="连接方式">
+        <option value="proxy">本地代理（无跨域）</option>
+        <option value="direct">直连设备</option>
+      </select>
+    </label>
+    <label for="host">设备地址
+      <input id="host" class="input mono" type="text" value="192.168.1.50" placeholder="192.168.1.50 / NeoClock_xxxxxx.local" spellcheck="false" aria-label="设备 IP 或 mDNS 名">
+    </label>
+    <label for="token">令牌（可选）
+      <input id="token" class="input mono token" type="password" placeholder="X-Auth-Token" autocomplete="off" aria-label="鉴权令牌">
+    </label>
+    <button class="btn btn-primary" id="btnConnect" type="button">连接设备</button>
+    <button class="btn btn-ghost" id="btnDemo" type="button">演示模式</button>
+  </div>
+  <div class="status">
+    <span class="ver" id="verTxt">FW 0.1.0</span>
+    <span class="status-pill" id="statusPill" data-live="demo" role="status"><i class="dot"></i><span id="statusTxt">演示数据</span></span>
+  </div>
+</header>
+
+<div class="shell">
+  <nav class="sidenav" aria-label="配置分组">
+    <span class="nav-label">设备</span>
+    <button class="nav-btn" data-view="overview" aria-current="page" type="button"><svg class="ico"><use href="#i-grid"/></svg>总览<span class="num">01</span></button>
+    <button class="nav-btn" data-view="display" type="button"><svg class="ico"><use href="#i-monitor"/></svg>显示<span class="num">02</span></button>
+    <button class="nav-btn" data-view="apps" type="button"><svg class="ico"><use href="#i-layers"/></svg>应用<span class="num">03</span></button>
+    <button class="nav-btn" data-view="weather" type="button"><svg class="ico"><use href="#i-cloud"/></svg>天气<span class="num">04</span></button>
+    <span class="nav-label" style="padding-top:20px">内容</span>
+    <button class="nav-btn" data-view="icons" type="button"><svg class="ico"><use href="#i-image"/></svg>图标库<span class="num">05</span></button>
+    <button class="nav-btn" data-view="notifications" type="button"><svg class="ico"><use href="#i-bell"/></svg>通知<span class="num">06</span></button>
+    <span class="nav-label" style="padding-top:20px">系统</span>
+    <button class="nav-btn" data-view="system" type="button"><svg class="ico"><use href="#i-shield"/></svg>系统与备份<span class="num">07</span></button>
+    <button class="nav-btn" data-view="notes" type="button"><svg class="ico"><use href="#i-book"/></svg>设计说明<span class="num">08</span></button>
+    <div class="side-foot"><strong>API 契约 v0.1.0</strong>依据 <code>docs/API.md</code> · 2026-11-11<br>6 个轮换应用 + Timer 模态页；所有写操作均标注对应端点与请求语义。</div>
+  </nav>
+
+  <main>
+  <div class="alert warn" id="connHint" hidden style="margin-bottom:16px;align-items:flex-start">
+    <svg class="ico"><use href="#i-alert"/></svg>
+    <div id="connHintTxt" style="flex:1"></div>
+    <button class="btn btn-ghost btn-sm" id="connHintClose" type="button" aria-label="关闭提示">×</button>
+  </div>
+  <!-- ===== 01 总览 ===================================================== -->
+  <section class="view" id="v-overview">
+    <div class="view-head">
+      <div><div class="eyebrow">01 / Overview</div><h1>总览</h1><p>屏幕帧缓冲与运行指标。实时模式下每 3 秒拉取一次 <code>/display/screen</code>，页面隐藏时自动暂停轮询。</p></div>
+      <button class="btn" data-act="refresh" type="button"><svg class="ico" style="width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8"><use href="#i-refresh"/></svg>刷新状态</button>
+    </div>
+    <div class="hero">
+      <div class="stack">
+        <div class="card led-card">
+          <div class="card-head"><h2>屏幕实时预览</h2><span class="endpoint">GET /display/screen</span><span class="pill" id="ledMode">演示帧</span></div>
+          <div class="led-stage"><canvas id="led" width="1280" height="320" role="img" aria-label="32 × 8 LED 点阵屏幕预览"></canvas></div>
+          <div class="led-foot">
+            <span>32 × 8 · 256 px · 行优先 <code>0xRRGGBB</code> 十进制</span>
+            <label class="inline"><input type="checkbox" id="ledAuto" checked> 自动刷新</label>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>操作日志</h2><span class="hint" id="logCount">0 条</span><button class="btn btn-ghost btn-sm" data-act="clear-log" type="button" style="margin-left:auto">清空</button></div>
+          <div class="log" id="logList"><div class="empty"><strong>暂无请求</strong>连接设备或操作任意控件后，这里会记录每次 API 调用。</div></div>
+        </div>
+      </div>
+      <div class="stack">
+        <div class="card">
+          <div class="card-head"><h2>运行状态</h2><span class="endpoint">GET /display · /device</span></div>
+          <div class="metric" id="ovMetrics"></div>
+          <dl class="kv" id="ovKv" style="margin-top:14px"></dl>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>快捷操作</h2><span class="endpoint">POST /apps/* · PATCH /display</span></div>
+          <div class="btn-row">
+            <button class="btn" data-act="power" type="button"><svg class="ico" style="width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8"><use href="#i-power"/></svg><span id="powerLabel">关屏</span></button>
+            <button class="btn" data-act="prev" type="button">上一个应用</button>
+            <button class="btn" data-act="next" type="button">下一个应用</button>
+            <button class="btn" data-act="bright" data-delta="-25" type="button">亮度 −25</button>
+            <button class="btn" data-act="bright" data-delta="25" type="button">亮度 +25</button>
+          </div>
+          <p class="hint" style="margin-top:12px">亮度步进与物理按键长按一致（下限 10、上限 255）。关屏只清屏，HTTP 服务不受影响。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 02 显示 ===================================================== -->
+  <section class="view" id="v-display" hidden>
+    <div class="view-head">
+      <div><div class="eyebrow">02 / Display</div><h1>显示</h1><p>所有字段对应 <code>PATCH /api/v1/display</code> 的增量语义：只提交被改动的键。修改前在浏览器侧按文档范围校验。</p></div>
+      <span class="chip" id="dirtyChip">0 项待保存</span>
+    </div>
+    <div class="alert warn" style="margin-bottom:16px"><svg class="ico"><use href="#i-alert"/></svg><span><strong>逐字段应用、没有事务</strong>：如果第 3 个字段校验失败返回 400，前两个字段已经生效。本页会先做完整客户端校验再一次性提交，但设备侧仍不保证原子性；失败时请以返回的 <code>message</code> 为准重新读取状态。</span></div>
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="card-head"><h2>亮度与电源</h2><span class="endpoint">PATCH /display</span></div>
+        <div class="field"><label class="field-label" for="d-brightness">用户亮度 <code>brightness</code> <span class="hint">0..255 · 默认 64</span></label>
+          <div class="field-row"><input class="input" id="d-brightness" type="range" min="0" max="255" step="1" data-bind="display.brightness" data-type="int"><span class="unit" id="brightnessVal">64</span></div>
+          <p class="field-hint">软件分级亮度：<code>actualBrightness</code> 在夜间时段取 <code>nightBrightness</code>，关屏不改它。</p></div>
+        <div class="switch-row"><div><div class="t">面板电源 <code>power</code></div><div class="d">false 时每帧清屏，HTTP 照常服务</div></div>
+          <label class="switch"><input type="checkbox" data-bind="display.power" data-type="bool" aria-label="面板电源"><span class="track"></span></label></div>
+        <div class="field" style="margin-top:16px"><label class="field-label" for="d-gamma">Gamma 曲线 <code>gamma</code> <span class="hint">0.5..4.0 · 默认 2.2</span></label>
+          <div class="field-row"><input class="input mono" id="d-gamma" type="number" min="0.5" max="4" step="0.1" data-bind="display.gamma" data-type="float"><span class="unit">1.0 = 关闭曲线</span></div>
+          <p class="field-hint">出帧前走 16-bit gamma 中间值 × 亮度，点亮通道保底 1 档，低亮度下暗色不偏色。</p></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>时间与日期</h2><span class="endpoint">PATCH /display</span></div>
+        <div class="form-grid">
+          <div class="field"><label class="field-label" for="d-timeFormat">时间格式 <code>timeFormat</code></label>
+            <select class="select mono" id="d-timeFormat" data-bind="display.timeFormat" data-type="str">
+              <option>HH:mm</option><option>HH:mm:ss</option><option>H:mm</option><option>h:mmA</option><option>h:mm:ssA</option><option>24h</option><option>12h</option>
+            </select><p class="field-hint">24h / 12h 是 HH:mm / h:mmA 的别名</p></div>
+          <div class="field"><label class="field-label" for="d-dateFormat">日期格式 <code>dateFormat</code></label>
+            <select class="select mono" id="d-dateFormat" data-bind="display.dateFormat" data-type="str">
+              <option>MM-DD</option><option>DD.MM</option><option>YY-MM-DD</option><option>MM/DD</option>
+            </select><p class="field-hint">日期页布局由固件决定</p></div>
+        </div>
+        <div class="switch-row"><div><div class="t">星期条 <code>showWeekday</code></div><div class="d">日期页底部 7 组灯珠（每组 2 px，组间 1 px，总宽 20 px 居中）</div></div>
+          <label class="switch"><input type="checkbox" data-bind="display.showWeekday" data-type="bool" aria-label="显示星期条"><span class="track"></span></label></div>
+        <div class="field" style="margin-top:16px"><label class="field-label" for="d-textColor">全局文字色 <code>textColor</code></label>
+          <div class="field-row"><input class="input mono" id="d-textColor" type="text" placeholder="#FFFFFF" data-bind="display.textColor" data-type="color" style="width:130px"><input type="color" data-color-for="d-textColor" aria-label="选择全局文字色"><span class="unit">#RRGGBB / [r,g,b] / 0xRRGGBB</span></div>
+          <div class="alert info" style="margin-top:10px"><svg class="ico"><use href="#i-info"/></svg><span>只有 <code>Time</code> / <code>Countdown</code> 会回落到全局色；<code>Date / Weather / Counter</code> 使用自己的出厂色，请在「应用 → 逐应用设置」里改。</span></div></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>轮换与过渡</h2><span class="endpoint">PATCH /display</span></div>
+        <div class="field"><label class="field-label" for="d-appDurationMs">全局轮换间隔 <code>appDurationMs</code></label>
+          <div class="field-row"><input class="input mono" id="d-appDurationMs" type="number" min="0" step="1000" data-bind="display.appDurationMs" data-type="int"><span class="unit">ms · 0 = 不自动轮换</span></div>
+          <p class="field-hint">取值 <code>0</code> 或 <code>&ge;1000</code>。全局为 0 时单应用时长覆盖不生效，手动切页仍可用。</p></div>
+        <div class="form-grid">
+          <div class="field"><label class="field-label" for="d-transition">过渡效果 <code>transition</code></label>
+            <select class="select mono" id="d-transition" data-bind="display.transition" data-type="str"></select>
+            <p class="field-hint">23 种，来自 <code>capabilities.transitions</code>，名字大小写不敏感</p></div>
+          <div class="field"><label class="field-label" for="d-transitionDirection">方向 <code>transitionDirection</code></label>
+            <select class="select mono" id="d-transitionDirection" data-bind="display.transitionDirection" data-type="str"><option>normal</option><option>reverse</option></select>
+            <p class="field-hint">仅影响方向敏感效果</p></div>
+        </div>
+        <div class="field"><label class="field-label" for="d-transitionDurationMs">过渡时长 <code>transitionDurationMs</code></label>
+          <div class="field-row"><input class="input mono" id="d-transitionDurationMs" type="number" min="0" max="3000" step="50" data-bind="display.transitionDurationMs" data-type="int"><span class="unit">ms · 0 = 硬切</span></div></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>夜间调光</h2><span class="endpoint">PATCH /display</span></div>
+        <div class="switch-row"><div><div class="t">夜间模式 <code>nightMode</code></div><div class="d">时间未同步（未拿到 NTP）时不降亮</div></div>
+          <label class="switch"><input type="checkbox" data-bind="display.nightMode" data-type="bool" aria-label="夜间模式"><span class="track"></span></label></div>
+        <div class="form-grid three" style="margin-top:16px">
+          <div class="field"><label class="field-label" for="d-nightBrightness">夜间亮度</label><input class="input mono" id="d-nightBrightness" type="number" min="0" max="255" data-bind="display.nightBrightness" data-type="int"><p class="field-hint">0..255 · 默认 8</p></div>
+          <div class="field"><label class="field-label" for="d-nightStartHour">起点（含）</label><input class="input mono" id="d-nightStartHour" type="number" min="0" max="23" data-bind="display.nightStartHour" data-type="int"><p class="field-hint">0..23</p></div>
+          <div class="field"><label class="field-label" for="d-nightEndHour">终点（不含）</label><input class="input mono" id="d-nightEndHour" type="number" min="0" max="23" data-bind="display.nightEndHour" data-type="int"><p class="field-hint">0..23</p></div>
+        </div>
+        <div id="nightViz" class="alert info"><svg class="ico"><use href="#i-info"/></svg><span></span></div>
+        <p class="hint" style="margin-top:10px">2026-11-08 起，这三个字段越界由「静默忽略」改为 <code>400 validationFailed</code>，不会再出现「改了没生效」。</p>
+      </div>
+    </div>
+    <div class="savebar">
+      <span class="count" id="saveCount">0 项待保存</span>
+      <span class="hint">提交 <code class="mono">PATCH /api/v1/display</code>，返回完整 display 对象</span>
+      <button class="btn btn-ghost" data-act="discard" type="button">放弃更改</button>
+      <button class="btn btn-primary" data-act="save-display" type="button">应用更改</button>
+    </div>
+  </section>
+
+  <!-- ===== 03 应用 ===================================================== -->
+  <section class="view" id="v-apps" hidden>
+    <div class="view-head">
+      <div><div class="eyebrow">03 / Apps</div><h1>应用</h1><p>6 个轮换应用（槽位上限 8），另有 <code>Timer</code> 模态页 —— 长按 SELECT 进入，不参与轮播 / 排序 / 开关，但颜色仍走 settings 通道。启用、顺序、时长、图标绑定与逐应用设置是彼此独立的持久化数据。</p></div>
+      <span class="chip ok" id="enabledChip">5 / 6 启用</span>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>轮换列表</h2><span class="endpoint">PUT /apps/order · /enabled · /duration · /icon</span></div>
+      <div class="alert info" style="margin-bottom:16px"><svg class="ico"><use href="#i-info"/></svg><span><strong>顺序是部分排序，停用表是全量名单。</strong>顶部按钮一次性写 <code>order</code> + <code>disabled</code>（all-or-nothing）；单个开关、时长、图标绑定各自是独立请求，改完立即生效。<code>disabled</code> 不允许全禁。</span></div>
+      <div class="list" id="appList"></div>
+      <div class="savebar" style="position:static;box-shadow:none;margin-top:16px">
+        <span class="hint">顺序变更需显式提交全量名单；下方按钮同时写入当前顺序与启用状态。</span>
+        <button class="btn btn-primary" data-act="save-order" type="button">保存顺序与停用表</button>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="card-head"><h2>逐应用设置</h2><span class="endpoint">GET · PATCH /apps/{name}/settings</span></div>
+      <div class="alert ok" style="margin-bottom:16px"><svg class="ico"><use href="#i-info"/></svg><span>与 <code>PATCH /display</code> 不同，这个接口<strong>先整体校验再写入</strong>：任一键非法，本次全部改动都不生效（含合法的那些）。<code>null</code> = 清除覆盖，回到出厂色。<code>Countdown</code> 的 <code>target</code> / <code>mode</code> 不是颜色键；<code>GET</code> 额外返回的 <code>remainingSec</code> 是实时只读值，不能提交。<code>Timer</code> 不在轮换名单里，只在这里出现。</span></div>
+      <div class="grid grid-2" id="appSettings" style="align-items:start"></div>
+    </div>
+  </section>
+
+  <!-- ===== 04 天气 ===================================================== -->
+  <section class="view" id="v-weather" hidden>
+    <div class="view-head">
+      <div><div class="eyebrow">04 / Weather</div><h1>天气</h1><p>Open-Meteo 自动拉取与手动推送可混用；数据不持久化，配置持久化在 NVS <code>weather</code>。</p></div>
+      <button class="btn" data-act="refresh" type="button">刷新</button>
+    </div>
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="card-head"><h2>当前数据与拉取诊断</h2><span class="endpoint">GET /apps/Weather</span></div>
+        <dl class="kv" id="weatherKv"></dl>
+        <div id="weatherDiag" style="margin-top:14px"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>数据源配置</h2><span class="endpoint">PUT /apps/Weather/config</span></div>
+        <div class="form-grid">
+          <div class="field"><label class="field-label" for="w-lat">纬度 <code>lat</code> <span class="req">*</span></label><input class="input mono" id="w-lat" type="number" step="0.0001" min="-90" max="90" placeholder="39.9042"><p class="field-hint">-90..90</p></div>
+          <div class="field"><label class="field-label" for="w-lon">经度 <code>lon</code> <span class="req">*</span></label><input class="input mono" id="w-lon" type="number" step="0.0001" min="-180" max="180" placeholder="116.4074"><p class="field-hint">-180..180</p></div>
+        </div>
+        <div class="alert warn" style="margin-bottom:16px"><svg class="ico"><use href="#i-alert"/></svg><span>经纬度<strong>必须成对出现</strong>（只给一个 → 400）；<code>(0,0)</code> 视为未配置不会去拉，想用请填 <code>0.0001</code>。</span></div>
+        <div class="field"><label class="field-label" for="w-interval">拉取周期 <code>intervalMin</code></label><div class="field-row"><input class="input mono" id="w-interval" type="number" min="1" max="180" placeholder="10"><span class="unit">分钟 · 1..180</span></div><p class="field-hint">只影响成功后的下一次拉取；失败固定 60s 后重试。</p></div>
+        <div class="switch-row"><div><div class="t">自动拉取 <code>autoUpdate</code></div><div class="d">打开后立刻排一次拉取，不等周期</div></div>
+          <label class="switch"><input type="checkbox" id="w-auto" aria-label="自动拉取"><span class="track"></span></label></div>
+        <div class="btn-row" style="margin-top:16px"><button class="btn btn-primary" data-act="weather-config" type="button">保存数据源</button>
+          <button class="btn" data-act="weather-refresh" type="button"><svg class="ico" style="width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8"><use href="#i-refresh"/></svg>立即拉取</button></div>
+        <p class="hint" style="margin-top:10px">刷新是异步的：接口立刻返回 200，真正的 HTTPS 请求在下一次主循环 tick 发出，请轮询 <code>updatedAgoSec</code> / <code>lastFetchOk</code> 看结果。</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>手动推送数据</h2><span class="endpoint">PUT /apps/Weather/data</span></div>
+        <div class="form-grid">
+          <div class="field"><label class="field-label" for="w-temp">温度 <code>temp</code></label><input class="input mono" id="w-temp" type="number" step="0.1" placeholder="12.5"><p class="field-hint">显示时取整：12.4 → 12，-3.6 → -4</p></div>
+          <div class="field"><label class="field-label" for="w-code">WMO 码 <code>code</code></label><input class="input mono" id="w-code" type="number" min="0" max="99" placeholder="61"><p class="field-hint">0..99，越界按「无状况」处理</p></div>
+        </div>
+        <div class="field"><label class="field-label" for="w-text">自定义文字 <code>text</code> <span class="byte-count" id="w-text-bytes">0 / 48 B</span></label><input class="input" id="w-text" type="text" maxlength="48" placeholder="RAIN 12C"><p class="field-hint">≤48 字节（UTF-8，中文约 16 字）。给了就完全接管文字；显式空串 "" 表示清除。三个字段至少给一个。</p></div>
+        <button class="btn btn-primary" data-act="weather-push" type="button">推送到屏幕</button>
+        <p class="hint" style="margin-top:10px">推送不改经纬度与拉取配置，下一次自动拉取成功后会覆盖手动数据。</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>按天气类型绑定图标</h2><span class="endpoint">PUT /apps/Weather/icons</span></div>
+        <div class="alert warn" style="margin-bottom:14px"><svg class="ico"><use href="#i-alert"/></svg><span><strong>逐项应用、没有事务</strong>：批量提交时若某一项失败，前面已生效的不会回滚。图标必须先存在于图标库，或引用内置 <code>weather_*</code> 名称。</span></div>
+        <div class="list" id="weatherIcons"></div>
+        <button class="btn btn-primary" data-act="weather-icons" type="button" style="margin-top:14px">保存图标绑定</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 05 图标库 =================================================== -->
+  <section class="view" id="v-icons" hidden>
+    <div class="view-head">
+      <div><div class="eyebrow">05 / Icons</div><h1>图标库</h1><p>图标文件与绑定是两层：<code>/ICONS/&lt;name&gt;.nci</code> + PROGMEM 内置。绑定只存名字，换一套图标 = 换个名字重新绑定。</p></div>
+      <span class="chip" id="iconChip">0 个图标</span>
+    </div>
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="card-head"><h2>已上传</h2><span class="endpoint">GET · PUT · DELETE /icons</span></div>
+        <div class="list" id="storedList"></div>
+        <div class="alert danger" style="margin-top:14px"><svg class="ico"><use href="#i-alert"/></svg><span>删除会自动解绑：绑定了该图标的 app 立即回到 <code>defaultIcon</code>，天气绑定一并清掉。<code>boot</code> 是保留名，上传同名文件会替换开机动画，删除即回内置。</span></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>内置（不可删）</h2><span class="endpoint">GET /icons → builtin</span></div>
+        <div class="list" id="builtinList"></div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="card-head"><h2>上传 NCI2 图标</h2><span class="endpoint">PUT /icons/{name} · application/octet-stream</span></div>
+      <div class="grid grid-2">
+        <div>
+          <div class="field"><label class="field-label" for="up-name">图标名 <span class="req">*</span></label><input class="input mono" id="up-name" type="text" placeholder="fox_boot" spellcheck="false"><p class="field-hint">1..31 字符，只允许 <code>A-Z a-z 0-9 _ -</code>，不带 .nci 后缀</p></div>
+          <div class="field"><label class="field-label" for="up-file">NCI2 文件 <span class="req">*</span></label><input class="input" id="up-file" type="file" accept=".nci,.bin"><p class="field-hint" id="up-size">≤ 32 768 字节；同名上传 = 覆盖内容，绑定关系不变、缓存自动失效</p></div>
+          <button class="btn btn-primary" data-act="upload" type="button"><svg class="ico" style="width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8"><use href="#i-upload"/></svg>上传图标</button>
+        </div>
+        <div>
+          <div class="alert info"><svg class="ico"><use href="#i-info"/></svg><span>这是整个 API 里<strong>唯一非 JSON</strong> 的请求，Content-Type 为 <code>application/octet-stream</code>。校验在收完整个文件后一次性做（magic / 尺寸 / 帧数 / 声明长度），失败则临时文件丢弃、旧文件不受影响。</span></div>
+          <p class="hint" style="margin-top:12px">NCI2 头 12 字节：<code>NCI2</code> / w / h / frameCount / flags / frameMs / reserved，随后可选延时表与 RGB565 像素；<code>0x0000</code> 为透明。生成工具：<code>tools/icon-converter/index.html</code>。</p>
+          <p class="hint" style="margin-top:8px">绑定时把 <code>builtin</code> 与 <code>stored</code> 的名字合起来给用户选（本页下拉已合并）。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 06 通知 ===================================================== -->
+  <section class="view" id="v-notifications" hidden>
+    <div class="view-head">
+      <div><div class="eyebrow">06 / Notifications</div><h1>通知</h1><p>1 条在播 + 最多 6 条待播 FIFO。新通知默认<strong>排队</strong>，当前播完自动接下一条；想立即打断用 <code>priority:"high"</code>。</p></div>
+      <span class="chip" id="notifChip">无活动通知</span>
+    </div>
+    <div class="alert warn" style="margin-bottom:16px"><svg class="ico"><use href="#i-alert"/></svg><span><strong>行为变更：</strong>旧版新通知立即替换当前通知，现在默认入队；<code>name</code> 非空时同名<strong>原位去重更新</strong>，队列满返回 <code>409 queueFull</code>。设备另有内嵌推送卡片 <code>GET /ui/notify</code>（§11，不受 API 鉴权保护）。</span></div>
+    <div class="grid grid-2" style="align-items:start">
+      <div class="card">
+        <div class="card-head"><h2>发送滚动通知</h2><span class="endpoint">POST /notifications</span></div>
+        <div class="field"><label class="field-label" for="n-text">文字 <code>text</code> <span class="req">*</span><span class="byte-count" id="n-bytes">0 / 160 B</span></label><textarea class="textarea" id="n-text" maxlength="160" placeholder="今天有雨"></textarea><p class="field-hint">1..160 字节（UTF-8，中文约 53 字）</p></div>
+        <div class="form-grid">
+          <div class="field"><label class="field-label" for="n-name">名称 <code>name</code></label><input class="input" id="n-name" type="text" placeholder="天气"><p class="field-hint">非空时去重更新：active / 队列里同名原位替换，不新增条目（适合定时推送最新值）</p></div>
+          <div class="field"><label class="field-label" for="n-duration">时长 <code>durationMs</code></label><input class="input mono" id="n-duration" type="number" min="0" step="500" placeholder="5000"><p class="field-hint">0 = 滚完结束；≥500，默认 5000，上限 600000</p></div>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label class="field-label" for="n-color">文字色 <code>textColor</code></label><div class="field-row"><input class="input mono" id="n-color" type="text" value="#FFFFFF" placeholder="#FFFFFF"><input type="color" data-color-for="n-color" value="#ffffff" aria-label="选择通知文字颜色"></div></div>
+          <div class="field"><label class="field-label">常驻 <code>hold</code></label>
+            <div class="switch-row" style="padding:5px 0"><div class="d">true = 一直显示直到 DELETE，忽略 durationMs</div><label class="switch"><input type="checkbox" id="n-hold" aria-label="常驻通知"><span class="track"></span></label></div></div>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label class="field-label" for="n-priority">优先级 <code>priority</code></label>
+            <select class="select" id="n-priority"><option value="normal">normal — 排队（默认）</option><option value="high">high — 打断非 hold 的当前通知</option></select>
+            <p class="field-hint">被打断的回队首续播；当前是 hold 时 high 排队首。</p></div>
+          <div class="field"><label class="field-label" for="n-ttl">排队存活 <code>ttlMs</code></label>
+            <input class="input mono" id="n-ttl" type="number" min="0" step="1000" placeholder="0"><p class="field-hint">0 = 不过期（默认）；非零须 ≥1000。在播的 active 不受 ttl 影响。</p></div>
+        </div>
+        <button class="btn btn-primary" data-act="send-notif" type="button">发送通知（入队）</button>
+      </div>
+      <div class="stack">
+        <div class="card">
+          <div class="card-head"><h2>在播与待播</h2><span class="endpoint">GET /notifications</span></div>
+          <dl class="kv" id="notifKv"></dl>
+          <div class="btn-row" style="margin-top:14px">
+            <button class="btn btn-danger" data-act="dismiss-notif" type="button">关闭当前通知</button>
+            <button class="btn" data-act="clear-queue" type="button">清空待播队列</button>
+          </div>
+          <p class="hint" style="margin-top:8px">DELETE /notifications/active 幂等且自动弹下一条；DELETE /notifications/queue 可带 <code>?name=</code> 定点删同名。</p>
+          <div class="list" id="notifQueue" style="margin-top:14px"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>按键分发优先级</h2><span class="endpoint">API.md §12</span></div>
+          <table class="table"><thead><tr><th>序</th><th>条件</th><th>行为</th></tr></thead><tbody>
+            <tr><td>1</td><td>有滚动通知</td><td>Select 短按 = 关掉通知（其余键继续往下）</td></tr>
+            <tr><td>2</td><td>关屏态 <code>power=false</code></td><td>只认 Select：短按开屏、长按开屏并进计时器</td></tr>
+            <tr><td>3</td><td>计时器页激活</td><td>按键全归它，未消费的键吞掉，不切页</td></tr>
+            <tr><td>4</td><td>当前应用消费按键</td><td>Counter：左右短按 ±1、长按 ±10</td></tr>
+            <tr><td>5</td><td>全局默认</td><td>左右短按切页 / 长按调亮度；Select 短按开关屏</td></tr>
+          </tbody></table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 07 系统与备份 ============================================== -->
+  <section class="view" id="v-system" hidden>
+    <div class="view-head">
+      <div><div class="eyebrow">07 / System</div><h1>系统与备份</h1><p>鉴权、设备信息、全量配置快照。快照还原必须按「图标 → 绑定 → 轮换 → 逐应用设置」的顺序执行。</p></div>
+      <button class="btn" data-act="refresh" type="button">刷新</button>
+    </div>
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="card-head"><h2>API 鉴权</h2><span class="endpoint">GET · PUT /system</span></div>
+        <dl class="kv" id="systemKv"></dl>
+        <div class="field" style="margin-top:16px"><label class="field-label" for="s-token">新令牌 <code>apiToken</code></label><input class="input mono" id="s-token" type="password" placeholder="8..32 字符" autocomplete="off"><p class="field-hint">令牌不会回显；<code>apiTokenSet</code> 只表示「设置过」</p></div>
+        <div class="switch-row"><div><div class="t">开启鉴权 <code>apiAuthEnabled</code></div><div class="d">置 true 前必须已有令牌，否则 400；修改立刻生效，当前请求仍按旧状态判断</div></div>
+          <label class="switch"><input type="checkbox" id="s-auth" aria-label="开启 API 鉴权"><span class="track"></span></label></div>
+        <div class="alert danger" style="margin:14px 0"><svg class="ico"><use href="#i-alert"/></svg><span><strong>忘记令牌只能恢复出厂</strong>（<code>ServerManager::erase()</code>）。开启后所有 <code>/api/v1/*</code> 都要带 <code>X-Auth-Token</code> 或 <code>?token=</code>；本页顶栏令牌会随每次请求自动带上。</span></div>
+        <button class="btn btn-primary" data-act="save-system" type="button">保存鉴权设置</button>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>设备与能力</h2><span class="endpoint">GET /device · /version · /capabilities</span></div>
+        <dl class="kv" id="deviceKv"></dl>
+        <details style="margin-top:14px"><summary class="hint" style="cursor:pointer">查看 capabilities 原始 JSON</summary><pre class="mono" id="capJson" style="overflow:auto;margin-top:8px;padding:12px;background:var(--bg-2);border:1px solid var(--line);border-radius:6px"></pre></details>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>配置快照</h2><span class="endpoint">API.md §13</span></div>
+        <p class="sub">一次拿全设备状态：display + apps + weather + 逐应用设置 + 图标清单（仅名字，不含字节，还原时需手动上传文件）。</p>
+        <div class="btn-row" style="margin-top:16px"><button class="btn" data-act="export" type="button"><svg class="ico" style="width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8"><use href="#i-download"/></svg>导出 JSON</button>
+          <label class="btn btn-ghost" for="restoreFile" style="cursor:pointer"><svg class="ico" style="width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8"><use href="#i-upload"/></svg>选择快照文件</label>
+          <input id="restoreFile" type="file" accept=".json,application/json" hidden>
+          <button class="btn btn-primary" data-act="restore" type="button">按顺序还原</button></div>
+        <pre class="mono" id="snapshotPreview" style="overflow:auto;max-height:220px;margin-top:14px;padding:12px;background:var(--bg-2);border:1px solid var(--line);border-radius:6px;color:var(--dim);font-size:11px"></pre>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>错误码速查</h2><span class="endpoint">API.md §1.2</span></div>
+        <table class="table"><thead><tr><th>HTTP</th><th>code</th><th>含义</th></tr></thead><tbody>
+          <tr><td>400</td><td><code>invalidJson</code></td><td>请求体不是合法 JSON 对象</td></tr>
+          <tr><td>400</td><td><code>validationFailed</code></td><td>参数校验失败，message 说明原因</td></tr>
+          <tr><td>400</td><td><code>uploadAborted</code></td><td>上传中途断开</td></tr>
+          <tr><td>401</td><td><code>unauthorized</code></td><td>缺少或错误的令牌</td></tr>
+          <tr><td>404</td><td><code>notFound</code></td><td>路由 / app 不存在</td></tr>
+          <tr><td>404</td><td><code>iconNotFound</code></td><td>绑定的图标不存在（需先上传）</td></tr>
+          <tr><td>413</td><td><code>payloadTooLarge</code></td><td>图标超过 32 KB</td></tr>
+          <tr><td>500</td><td><code>storageError</code></td><td>LittleFS / NVS 写入失败</td></tr>
+        </tbody></table>
+        <p class="hint" style="margin-top:12px">失败响应结构一致：<code>{"error":{"code","message","field?"}}</code>，<code>field</code> 只在能定位到具体字段时出现。本页把 <code>message</code> 原样显示在错误提示里。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 08 设计说明 ================================================= -->
+  <section class="view" id="v-notes" hidden>
+    <div class="view-head"><div><div class="eyebrow">08 / Design notes</div><h1>设计说明</h1><p>视觉方向、设计系统、组件状态与「API 契约 → 界面决策」的映射。这一页也是交付物的自解释文档。</p></div></div>
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h2>本次同步 · API.md 2026-11-11</h2><span class="endpoint">契约变更 → 页面改动</span></div>
+      <table class="table"><thead><tr><th>文档新增</th><th>页面已对齐</th></tr></thead><tbody>
+        <tr><td style="white-space:nowrap">第 6 个内置应用 <code>Countdown</code></td><td>轮换列表 6 行；<code>target</code>（本地时间 / 可 null）、<code>mode</code>（days / hours，不可 null）、<code>textColor</code> 专用表单；支持通用图标绑定，未绑定时数字全宽居中</td></tr>
+        <tr><td style="white-space:nowrap"><code>remainingSec</code> 实时只读</td><td>只读状态条显示 12D / 36H / SET / NTP / END；快照与 PATCH 自动剔除，避免 <code>unknown key</code> 400</td></tr>
+        <tr><td style="white-space:nowrap"><code>Timer</code> 模态页</td><td>不进轮换列表（不排序 / 停用 / 设时长），仅保留 <code>/apps/Timer/settings</code> 的文字色；卡内说明长按 SELECT、沙漏动画与 TIME UP 通知</td></tr>
+        <tr><td style="white-space:nowrap">冒号呼吸 / END 闪烁</td><td>LED 演示帧按真实时刻算 2s 余弦呼吸亮度（点亮通道保底 1 档）、到时 1Hz 整字闪烁；带秒格式冒号常亮</td></tr>
+        <tr><td style="white-space:nowrap">通知队列化</td><td>1 在播 + 6 待播 FIFO；表单新增 <code>priority</code> / <code>ttlMs</code>，<code>name</code> 同名原位去重更新、队列满 <code>409 queueFull</code>；右列展示队列并提供「移除同名」与清空，关闭当前自动接下一条</td></tr>
+      </tbody></table>
+      <div class="alert info" style="margin-top:12px"><svg class="ico"><use href="#i-info"/></svg><span>兼容性：<code>order</code> 校验与逐应用设置读取都改为按设备实际返回的名单工作，旧固件（5 个应用）连接时不会误判「全禁」、也不会把演示数据掺进实时状态。开机动画循环播放、IP 滚动与沙漏帧动画属于纯渲染行为，API 无新增字段，因此不产生表单。</span></div>
+    </div>
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="card-head"><h2>设计定位</h2><span class="chip">Instrument Panel</span></div>
+        <p class="sub">面向局域网内浏览器（桌面为主，兼容平板/手机）的设备配置台。与既有 <code>tools/config/index.html</code> 的「霓虹玻璃运维台」不同，这一版把<strong>唯一发光焦点让给 32×8 屏幕预览</strong>，其余区域用克制的深空仪表台：细边框、无渐变卡片、等宽数值，让「我在调一块真实的点阵屏」成为持续的空间锚点。</p>
+        <div class="alert info" style="margin-top:14px"><svg class="ico"><use href="#i-info"/></svg><span>强调色不是凭空选的：直接取自设备出厂色板（Weather #FFAA33 / Date #00AAFF / Counter #00FFAA），界面与屏幕画面同色系。</span></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Color tokens</h2><span class="endpoint">CSS custom properties</span></div>
+        <table class="table"><thead><tr><th>Token</th><th>值</th><th>用途 / 来源</th></tr></thead><tbody>
+          <tr><td><code>--bg</code></td><td><span class="swatch" style="background:#080c12"></span>#080C12</td><td>页面底</td></tr>
+          <tr><td><code>--surface</code></td><td><span class="swatch" style="background:#111a25"></span>#111A25</td><td>卡片</td></tr>
+          <tr><td><code>--line</code></td><td><span class="swatch" style="background:#243244"></span>#243244</td><td>1px 分隔 / 描边</td></tr>
+          <tr><td><code>--text</code></td><td><span class="swatch" style="background:#e8eef6"></span>#E8EEF6</td><td>主文本，深底对比 &gt; 14:1</td></tr>
+          <tr><td><code>--dim</code></td><td><span class="swatch" style="background:#9dacbe"></span>#9DACBE</td><td>次要文本，≈ 8:1</td></tr>
+          <tr><td><code>--amber</code></td><td><span class="swatch" style="background:#ffb43d"></span>#FFB43D</td><td>主操作 / 高亮，源自 Weather</td></tr>
+          <tr><td><code>--cyan</code></td><td><span class="swatch" style="background:#38b6ff"></span>#38B6FF</td><td>端点标签 / 聚焦环，源自 Date</td></tr>
+          <tr><td><code>--mint</code></td><td><span class="swatch" style="background:#3ce0a8"></span>#3CE0A8</td><td>成功 / 在线，源自 Counter</td></tr>
+          <tr><td><code>--red</code></td><td><span class="swatch" style="background:#ff7070"></span>#FF7070</td><td>错误 / 破坏性操作</td></tr>
+        </tbody></table>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Type &amp; spacing scale</h2></div>
+        <dl class="kv" id="scaleKv">
+          <dt>Sans</dt><dd>system-ui / PingFang SC / Microsoft YaHei</dd>
+          <dt>Mono</dt><dd>ui-monospace / Consolas（数值、字段名、端点）</dd>
+          <dt>Type scale</dt><dd>11 / 12 / 13 / 15 / 18 / 24 px</dd>
+          <dt>Line height</dt><dd>1.6 正文，1.25–1.35 标题</dd>
+          <dt>Spacing</dt><dd>4 / 8 / 12 / 16 / 24 / 32 / 48 px</dd>
+          <dt>Radius</dt><dd>6 / 10 / 14 px（控件 / 卡片 / 容器）</dd>
+          <dt>Motion</dt><dd>160ms cubic-bezier(.2,.7,.3,1)，仅 hover / 切换</dd>
+        </dl>
+        <p class="hint" style="margin-top:12px">字体对：① 系统 sans + ui-monospace（当前，零依赖、离线可用）；② Inter + JetBrains Mono（需内嵌 woff2，固件场景不推荐）；③ 思源黑体 + Sarasa Mono（中文排版更整齐，但体积大）。</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>组件状态</h2><span class="endpoint">states matrix</span></div>
+        <table class="table"><thead><tr><th>状态</th><th>表现</th></tr></thead><tbody>
+          <tr><td>Default</td><td>细边框 + 深底，标签与控件上下堆叠、间距 6px</td></tr>
+          <tr><td>Hover</td><td>边框提亮 / 背景升一级</td></tr>
+          <tr><td>Focus</td><td>2px 青色 outline + 3px 光晕，键盘全程可达（不移除 outline）</td></tr>
+          <tr><td>Active / pressed</td><td>translateY(1px)</td></tr>
+          <tr><td>Loading</td><td>按钮禁用 + 旋转指示器，请求期间不重复提交</td></tr>
+          <tr><td>Disabled</td><td>opacity .55 + not-allowed</td></tr>
+          <tr><td>Error</td><td>红色 toast 原样带出 <code>error.message</code>，<code>role="alert"</code></td></tr>
+          <tr><td>Success</td><td>绿色 toast + 操作日志一行，数值重新拉取</td></tr>
+          <tr><td>Empty</td><td>虚线容器 + 说明 + 下一步动作（如「去上传图标」）</td></tr>
+          <tr><td>Offline / Demo</td><td>琥珀状态灯 + 内置示例数据，全功能可点但不发请求</td></tr>
+        </tbody></table>
+        <p class="hint" style="margin-top:12px">可访问性：所有输入有关联 <code>&lt;label&gt;</code>；颜色不单独承载语义（错误带文字与图标、状态带文案）；<code>prefers-reduced-motion</code> 关闭全部动效；导航为真实 button 并带 <code>aria-current</code>。</p>
+      </div>
+      <div class="card" style="grid-column:1/-1">
+        <div class="card-head"><h2>API 契约 → 界面决策</h2><span class="endpoint">API.md 约束如何变成交互</span></div>
+        <table class="table"><thead><tr><th>文档约束</th><th>界面处理</th></tr></thead><tbody>
+          <tr><td>§5.2 <code>PATCH /display</code> 逐字段应用、无事务</td><td>全字段前置客户端校验 → 一次性提交；顶部常驻警告说明「失败时前序字段已生效」，失败后自动重新读取状态</td></tr>
+          <tr><td>§6.8 <code>PATCH /apps/{name}/settings</code> 先整体校验再写入</td><td>与上一行并列展示「事务语义相反」的绿色提示，避免用户把两处行为搞混</td></tr>
+          <tr><td>§6.4 <code>order</code> 部分排序 / <code>disabled</code> 全量名单 / 不允许全禁</td><td>顺序调整做成暂存，统一「保存顺序与停用表」提交；客户端拦截最后一个启用项被关</td></tr>
+          <tr><td>§6.7 单应用时长 <code>0/null</code> = 跟随全局；全局 0 时不轮换</td><td>输入框空值即「跟随全局」，旁边常驻说明，不显示误导性的 0 ms</td></tr>
+          <tr><td>§6.6 / §6.9 图标须先上传；<code>/icons</code> 逐项无事务</td><td>绑定下拉合并 builtin + stored；天气 7 类型绑定区顶部显式警告</td></tr>
+          <tr><td>§6.9 经纬度必须成对、(0,0) 视为未配置</td><td>两字段并列且同时校验，空值不提交；给出 0.0001 的绕行提示</td></tr>
+          <tr><td>§5.1 <code>start &gt; end</code> 表示跨零点</td><td>夜间时段用文字条实时解释当前区间（含 23:00–06:59 的跨零点语义）</td></tr>
+          <tr><td>§6.0 只有 <code>Time</code> / <code>Countdown</code> 跟随全局 <code>textColor</code></td><td>全局色控件下方紧邻提示；逐应用设置单独成卡，<code>Date</code> / <code>Weather</code> / <code>Counter</code> 标注各自出厂色，LED 预览也按此取色</td></tr>
+          <tr><td>§6.8 <code>Countdown</code> 的 <code>target</code> / <code>mode</code> 不是颜色键；<code>remainingSec</code> 只读</td><td>目标用本地时间文本框 + 7/30 天快捷填入，模式用下拉（不可 null），剩余时间做成只读状态条；快照与 PATCH 自动过滤 <code>remainingSec</code></td></tr>
+          <tr><td>§6.0 <code>Timer</code> 是模态页，不在 <code>GET /apps</code> 名单里</td><td>不出现在轮换列表，只在逐应用设置里给颜色；卡内说明长按 SELECT 进入、不可排序 / 停用 / 设时长</td></tr>
+          <tr><td>§6.0 冒号 2s 余弦呼吸、到时 <code>END</code> 1Hz 闪烁</td><td>演示帧按真实时刻计算呼吸亮度（点亮的通道保底 1 档），带秒格式常亮；Countdown 到时整字闪烁</td></tr>
+          <tr><td>§3.4 / §1.1 忘记令牌只能恢复出厂、开启需先有令牌</td><td>鉴权卡红色二次确认；开启开关在未设令牌时阻止提交</td></tr>
+          <tr><td>§6.12 删图标自动解绑；§6.11 <code>boot</code> 保留名</td><td>删除走确认弹窗，说明绑定的连带影响与开机动画替换语义</td></tr>
+          <tr><td>§9 通知 1 在播 + 6 待播 FIFO、同名去重、<code>409 queueFull</code></td><td>表单加 priority / ttlMs，右列展示队列与逐条「移除同名」；关闭当前自动从队列弹下一条，队列满时 toast 原样带出错误码</td></tr>
+          <tr><td>§13 还原顺序：图标 → 绑定 → 轮换 → 逐应用设置</td><td>「按顺序还原」按此序列串行发请求，不并发，失败即停并提示已完成到第几步</td></tr>
+          <tr><td>§1.2 统一错误结构、<code>field</code> 可选</td><td>统一 toast 展示 <code>code + message</code>，日志保留 HTTP 状态与耗时</td></tr>
+          <tr><td>§5.3 帧缓冲 256 px / 0xRRGGBB 十进制</td><td>canvas 逐灯珠绘制 RoundRect + 微光晕；演示模式用内置 3×5 点阵字体合成帧，离线也能看到完整画面</td></tr>
+        </tbody></table>
+      </div>
+      <div class="card" style="grid-column:1/-1">
+        <div class="card-head"><h2>关键 UX 流程与边界</h2></div>
+        <div class="grid grid-3">
+          <div><h3 style="color:var(--amber);margin-bottom:8px">首次连接</h3><p class="hint">默认演示模式（内置 §13 快照）→ 填 mDNS / IP → 连接：依次探测 capabilities / version / system，失败保留演示态并给出 401 / 网络错误提示 → 成功后拉取全部 GET 并启动屏帧轮询。</p></div>
+          <div><h3 style="color:var(--amber);margin-bottom:8px">改一项设置</h3><p class="hint">改动即标记 dirty → 客户端校验 → 提交对应端点 → 成功 toast + 重新读取 → 失败 toast 展示 message 与 field → 日志留痕。批量写不并发，避免无事务接口出现半状态难定位。</p></div>
+          <div><h3 style="color:var(--amber);margin-bottom:8px">换一套图标</h3><p class="hint">上传新文件（覆盖或换名）→ 图标库出现 → 在应用或天气里改绑定名 → 读回 apps / Weather 确认。删除文件前确认连带解绑；<code>boot</code> 视为开机动画替换。</p></div>
+          <div><h3 style="color:var(--cyan);margin-bottom:8px">空态</h3><p class="hint">图标库全空、无活动通知、无天气数据、日志为空，均给出说明与下一步动作，不显示裸露的 0 或空白卡片。</p></div>
+          <div><h3 style="color:var(--cyan);margin-bottom:8px">加载态</h3><p class="hint">首次连接显示骨架提示；每个写操作按钮进入 busy；屏帧轮询失败静默降级为上一帧并在状态灯提示，不打断配置。</p></div>
+          <div><h3 style="color:var(--cyan);margin-bottom:8px">错误态</h3><p class="hint">401 → 提示补令牌；404 iconNotFound → 提示先上传；400 → 高亮对应字段并展示 message；500 → 提示存储写入失败与重试。所有错误都可在日志里回看。</p></div>
+        </div>
+      </div>
+      <div class="card" style="grid-column:1/-1">
+        <div class="card-head"><h2>连接通道与跨域</h2><span class="endpoint">file:// · https · 局域网 IP</span></div>
+        <p class="hint" style="margin-bottom:12px">设备只跑 <code>http://&lt;host&gt;:80</code>。从 <code>file://</code> 打开的页面 <code>origin</code> 是 <code>null</code>；从 <code>https</code> 页面访问局域网 IP 属于混合内容 —— 两者都会被浏览器的<strong>本地网络访问（PNA / LNA）策略</strong>拦截，这不是固件加几个响应头就能绕过的。因此页面提供两条通道：</p>
+        <table class="table"><thead><tr><th>通道</th><th>请求路径</th><th>适用 / 代价</th></tr></thead><tbody>
+          <tr><td style="white-space:nowrap"><strong style="color:var(--mint)">本地代理</strong><br><span class="hint">推荐</span></td><td>浏览器 → <code>127.0.0.1:8788/api/v1/*</code> → 代理 → 设备 IP</td><td>完全同源，无 CORS、无 OPTIONS 预检、无 PNA 权限提示；Chrome / Safari / Firefox 行为一致。代价是本机要跑一个零依赖 Node 进程。</td></tr>
+          <tr><td style="white-space:nowrap">直连设备</td><td>浏览器 → <code>http://192.168.1.50/api/v1/*</code></td><td>需固件按 API.md §1.3 返回 <code>ACAO: *</code> + OPTIONS 204 + <code>Allow-Private-Network</code>；旧固件或新版 Chrome 仍可能失败。把页面托管到设备自身时就是同源，最干净。</td></tr>
+          <tr><td style="white-space:nowrap">演示</td><td>无网络请求</td><td>内置 §13 快照，离线走通全部交互与校验。</td></tr>
+        </tbody></table>
+        <div class="grid grid-2" style="margin-top:14px">
+          <div><h3 style="color:var(--amber);margin-bottom:8px">启动代理</h3><p class="hint mono" style="line-height:1.9">cd docs<br>node proxy.mjs 192.168.1.50<br><span style="color:var(--dim)"># 或 mDNS：node proxy.mjs NeoClock_a1b2c3.local</span><br><span style="color:var(--dim)"># 自定义本机端口：node proxy.mjs 192.168.1.50 9000</span><br>打开 http://127.0.0.1:8788/</p><p class="hint" style="margin-top:8px">代理只绑定回环地址，不把设备暴露到局域网；托管页面时自动注入设备地址，打开即连接。支持裸 IP、带端口、<code>.local</code>、完整 URL 与 <code>?host=</code> 参数。</p></div>
+          <div><h3 style="color:var(--amber);margin-bottom:8px">直连自检</h3><p class="hint mono" style="line-height:1.9">curl -i http://192.168.1.50/api/v1/version<br>curl -i -X OPTIONS \<br>&nbsp;&nbsp;http://192.168.1.50/api/v1/display \<br>&nbsp;&nbsp;-H "Origin: null" \<br>&nbsp;&nbsp;-H "Access-Control-Request-Method: PATCH"</p><p class="hint" style="margin-top:8px">期望首条返回 <code>Access-Control-Allow-Origin: *</code>，第二条返回 <strong>204</strong> 且带 <code>Allow-Methods</code> / <code>Allow-Headers</code> / <code>Allow-Private-Network</code>。任一不符就走代理。</p></div>
+        </div>
+        <div class="alert info" style="margin-top:14px"><svg class="ico"><use href="#i-alert"/></svg><span>直连模式下令牌走 <code>?token=</code>（API.md §1.1 支持），让 GET 保持「简单请求」不触发预检；代理模式走 <code>X-Auth-Token</code> 头，令牌不落进 URL 与访问日志。所有请求 8 秒超时，失败时明确区分「超时 / 跨域被拦 / 401 / 404」，并给出可直接复制的代理启动命令。</span></div>
+      </div>
+    </div>
+  </section>
+  </main>
+</div>
+
+<div class="toast-wrap" id="toasts" role="status" aria-live="polite"></div>
+<div id="modalHost"></div>
+
+<script>
+"use strict";
+/* ====================================================================== *
+ * Cuckoo Device Console — application logic
+ * 数据契约完全依据 docs/API.md v0.1.0。
+ * ====================================================================== */
+const $  = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const clone = o => JSON.parse(JSON.stringify(o));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+/* ---------- 常量：文档 §8 / §5.2 / §6.9 ------------------------------- */
+const TRANSITIONS = ["random","slide","dim","zoom","rotate","pixelate","curtain","ripple","blink","reload",
+  "fade","cover","uncover","split","blinds","blocks","flash","diamond","wave","rain","melt","interlace","none"];
+const TIME_FORMATS = ["HH:mm","HH:mm:ss","H:mm","h:mmA","h:mm:ssA","24h","12h"];
+const DATE_FORMATS = ["MM-DD","DD.MM","YY-MM-DD","MM/DD"];
+/* §6.0：6 个轮换应用 + 1 个模态页。Timer 不在 GET /apps 里，不能参与 order / enabled / duration */
+const APP_NAMES = ["Time","Date","Cuckoo","Counter","Weather","Countdown"];
+const MODAL_APPS = ["Timer"];
+const SETTINGS_APPS = APP_NAMES.concat(MODAL_APPS);
+/* 只有这两个支持 PUT /apps/{name}/icon 的单图标绑定；Weather 走 7 种类型的 /Weather/icons */
+const ICON_APPS = ["Cuckoo","Countdown"];
+const WEATHER_TYPES = ["sun","suncloud","cloud","fog","rain","snow","storm"];
+/* §6.9 WMO 映射：表外一律 cloud，越界码按「无状况」处理 */
+function wmoCondition(c){
+  if (c == null || c < 0 || c > 99) return null;
+  if (c <= 1) return "CLEAR";
+  if (c === 2) return "PCLOUDY";
+  if ([45,48].includes(c)) return "FOG";
+  if ([51,53,55,56,57,61,63,65,66,67,80,81,82].includes(c)) return "RAIN";
+  if ([71,73,75,77,85,86].includes(c)) return "SNOW";
+  if ([95,96,99].includes(c)) return "STORM";
+  return "CLOUDY";
+}
+/* §6.8 各应用声明的键。t: color / target / mode；fb: null 后的回退值（用于界面说明） */
+const SETTINGS_KEYS = {
+  Time:     {textColor:{t:"color",fb:"全局 textColor（默认 #FFFFFF）"}},
+  Date:     {textColor:{t:"color",fb:"#00AAFF"}, weekdayActiveColor:{t:"color",fb:"#FFAA00"},
+             weekdayInactiveColor:{t:"color",fb:"#001525"}, weekendActiveColor:{t:"color",fb:"#FFAA00"},
+             weekendInactiveColor:{t:"color",fb:"#001525"}},
+  Weather:  {textColor:{t:"color",fb:"#FFAA33"}, conditionColor:{t:"color",fb:"按天气类型着色"}},
+  Counter:  {textColor:{t:"color",fb:"#00FFAA"}},
+  Cuckoo:   {},
+  Countdown:{target:{t:"target",fb:"清除目标 → 显示 SET"}, mode:{t:"mode",fb:"days（默认）",opts:["days","hours"]},
+             textColor:{t:"color",fb:"全局 textColor（默认 #FFFFFF）"}},
+  Timer:    {textColor:{t:"color",fb:"#FFFFFF"}}
+};
+const pad2 = n => String(n).padStart(2,"0");
+function localStamp(d){
+  return d.getFullYear() + "-" + pad2(d.getMonth()+1) + "-" + pad2(d.getDate()) + "T" + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+}
+/* §6.8 target 是本地时间 "YYYY-MM-DD" 或 "YYYY-MM-DDTHH:MM[:SS]" */
+function parseTarget(s){
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(String(s == null ? "" : s).trim());
+  if (!m) return null;
+  const d = new Date(+m[1], +m[2]-1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+  if (d.getFullYear() !== +m[1] || d.getMonth() !== +m[2]-1 || d.getDate() !== +m[3]) return null;
+  return d;
+}
+function targetRemainingSec(s){ const d = parseTarget(s); return d == null ? null : Math.round((d.getTime() - Date.now())/1000); }
+function demoTarget(){ const d = new Date(); d.setDate(d.getDate() + 50); d.setHours(0,0,0,0); return localStamp(d); }
+function readableRemain(sec){
+  if (sec == null) return "—";
+  const s = Math.abs(sec), d = Math.floor(s/86400), h = Math.floor((s%86400)/3600), m = Math.floor((s%3600)/60);
+  return (sec <= 0 ? "已到时 " : "剩余 ") + (d ? d + " 天 " : "") + h + " 小时 " + m + " 分";
+}
+
+/* ---------- 演示数据：文档 §13 快照 + 各 GET 示例 --------------------- */
+const DEMO = {
+  version:{version:"0.1.0"},
+  capabilities:{version:"0.1.0",width:32,height:8,
+    icons:{maxBytes:32768,maxNameLength:31,formats:["nci2-rgb565","nci2-rgb565-vartime"]},
+    transitions:TRANSITIONS.slice(),
+    auth:{apiAuthEnabled:false,apiTokenSet:false,authHeader:"X-Auth-Token"}},
+  system:{apiAuthEnabled:false,apiTokenSet:false,authHeader:"X-Auth-Token"},
+  device:{id:"NeoClock_a1b2c3",hostname:"NeoClock_a1b2c3",ip:"192.168.1.42",apIp:"192.168.4.1",
+    wifiConnected:true,rssi:-58,uptimeMs:3600000,freeHeap:180000,ntpTz:"CST-8",ntpServer:"ntp.aliyun.com"},
+  display:{width:32,height:8,brightness:64,actualBrightness:64,power:true,pin:32,
+    layout:"progressive-8x8-tiles-horizontal",currentApp:"Time",appDurationMs:7000,
+    transition:"slide",transitionDirection:"normal",transitionDurationMs:450,transitionEffects:TRANSITIONS.slice(),
+    timeFormat:"HH:mm",dateFormat:"MM-DD",showWeekday:true,textColor:"#FFFFFF",
+    nightMode:false,nightBrightness:8,nightStartHour:23,nightEndHour:7,gamma:2.2,
+    provisioning:false,provisioningStatus:0},
+  apps:{current:"Time",currentIndex:0,durationMs:7000,transition:"slide",transitionDirection:"normal",
+    transitionDurationMs:450,enabledCount:5,apps:[
+      {name:"Time",      enabled:true, durationMs:5000, icon:null,       defaultIcon:null},
+      {name:"Date",      enabled:true, durationMs:null,  icon:null,       defaultIcon:null},
+      {name:"Cuckoo",    enabled:true, durationMs:null,  icon:"fox_boot", defaultIcon:"cuckoo_connected"},
+      {name:"Counter",   enabled:false,durationMs:null,  icon:null,       defaultIcon:null},
+      {name:"Weather",   enabled:true, durationMs:15000, icon:null,       defaultIcon:null},
+      {name:"Countdown", enabled:true, durationMs:null,  icon:null,       defaultIcon:null}]},
+  weather:{lat:39.9042,lon:116.4074,autoUpdate:true,intervalMin:10,temp:12.4,code:61,condition:"RAIN",
+    text:null,source:"fetch",updatedAgoSec:125,lastFetchOk:true,lastError:null,
+    icons:{sun:null,suncloud:null,cloud:"cloud_anim",fog:null,rain:"rain_drop",snow:null,storm:null}},
+  icons:{builtin:{icons:[
+      {name:"Heart",width:8,height:8,frames:1},{name:"SpinnerGIF",width:8,height:8,frames:6},
+      {name:"boot",width:32,height:8,frames:20},
+      ...WEATHER_TYPES.map(t=>({name:"weather_"+t,width:8,height:8,frames:1}))]},
+    stored:{icons:[
+      {name:"fox_boot",width:32,height:8,frames:12,frameMs:80,vartime:true,format:"nci2-rgb565-vartime"},
+      {name:"cloud_anim",width:8,height:8,frames:8,frameMs:120,vartime:true,format:"nci2-rgb565-vartime"},
+      {name:"rain_drop",width:8,height:8,frames:4,frameMs:150,vartime:false,format:"nci2-rgb565"}]}},
+  /* §9：1 在播 + 最多 6 待播 FIFO；queue 恒存在 */
+  notifications:{active:true,name:"天气",text:"今天有雨",durationMs:5000,hold:false,
+    priority:"normal",textColor:"#FFCC00",queuedCount:2,queue:[
+      {name:"",text:"第二个",durationMs:5000,hold:false,priority:"normal",ttlMs:0,ageMs:1200},
+      {name:"timer",text:"TIME UP",durationMs:5000,hold:true,priority:"normal",ttlMs:0,ageMs:3000}]},
+  settings:{Time:{textColor:null},Date:{textColor:null,weekdayActiveColor:null,weekdayInactiveColor:null,
+    weekendActiveColor:null,weekendInactiveColor:null},Weather:{textColor:null,conditionColor:null},
+    Counter:{textColor:null},Cuckoo:{},
+    Countdown:{target:demoTarget(),mode:"days",textColor:null,remainingSec:targetRemainingSec(demoTarget())},
+    Timer:{textColor:null}}
+};
+
+/* 本地代理托管页面时会注入设备信息；直接双击 HTML 打开时为 null */
+const PROXY = window.__CUCKOO_PROXY__ || null;
+const PROXY_DEVICE = PROXY ? (PROXY.device || "") : "";
+const lsGet = k => { try { return localStorage.getItem(k); } catch (_) { return null; } };
+const lsSet = (k,v) => { try { localStorage.setItem(k,v); } catch (_) {} };
+const state = { live:false, mode:"direct", base:"", token:"", lastHint:"", data:clone(DEMO), logs:[], screen:null, poll:null, dirty:new Set() };
+
+/* ---------- 颜色与校验 ------------------------------------------------ */
+function toHex(v){
+  if (Array.isArray(v) && v.length === 3 && v.every(n => Number.isInteger(n) && n >= 0 && n <= 255))
+    return "#" + v.map(n => n.toString(16).padStart(2,"0")).join("").toUpperCase();
+  if (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 0xFFFFFF)
+    return "#" + v.toString(16).padStart(6,"0").toUpperCase();
+  if (typeof v !== "string") return null;
+  const s = v.trim().replace(/^0x/i,"").replace(/^#/,"");
+  return /^[0-9a-fA-F]{6}$/.test(s) ? "#" + s.toUpperCase() : null;
+}
+function isColor(v){ return v === null || toHex(v) !== null; }
+function apiError(code, message, status = 400, field){
+  throw Object.assign(new Error(message), {code, status, field});
+}
+function validateDisplay(b){
+  const int = (k,lo,hi) => { if (b[k] !== undefined && (!Number.isInteger(+b[k]) || +b[k] < lo || +b[k] > hi)) apiError("validationFailed", k + " must be " + lo + ".." + hi); };
+  int("brightness",0,255); int("transitionDurationMs",0,3000);
+  int("nightBrightness",0,255); int("nightStartHour",0,23); int("nightEndHour",0,23);
+  if (b.appDurationMs !== undefined && (!Number.isInteger(+b.appDurationMs) || (+b.appDurationMs !== 0 && +b.appDurationMs < 1000)))
+    apiError("validationFailed","appDurationMs must be 0 or >=1000");
+  if (b.gamma !== undefined && (!Number.isFinite(+b.gamma) || +b.gamma < 0.5 || +b.gamma > 4))
+    apiError("validationFailed","gamma must be 0.5..4.0");
+  if (b.transition !== undefined && !TRANSITIONS.includes(String(b.transition).toLowerCase()))
+    apiError("validationFailed","unknown transition: " + b.transition);
+  if (b.transitionDirection !== undefined && !["normal","reverse"].includes(b.transitionDirection))
+    apiError("validationFailed","transitionDirection must be normal or reverse");
+  if (b.timeFormat !== undefined && !TIME_FORMATS.includes(b.timeFormat)) apiError("validationFailed","unknown timeFormat");
+  if (b.dateFormat !== undefined && !DATE_FORMATS.includes(b.dateFormat)) apiError("validationFailed","unknown dateFormat");
+  if (b.textColor !== undefined && !isColor(b.textColor)) apiError("validationFailed","textColor must be #RRGGBB, [r,g,b], 0xRRGGBB");
+  ["power","showWeekday","nightMode"].forEach(k => { if (b[k] !== undefined && typeof b[k] !== "boolean") apiError("validationFailed", k + " must be bool"); });
+  ["brightness","appDurationMs","transitionDurationMs","nightBrightness","nightStartHour","nightEndHour"].forEach(k => { if (b[k] !== undefined) b[k] = +b[k]; });
+  if (b.gamma !== undefined) b.gamma = +b.gamma;
+  if (b.textColor !== undefined) b.textColor = toHex(b.textColor);
+  return b;
+}
+
+/* ---------- 3x5 点阵字体（演示帧用） --------------------------------- */
+const FONT = {
+ "0":"111101101101111","1":"010110010010111","2":"111001111100111","3":"111001111001111",
+ "4":"101101111001001","5":"111100111001111","6":"111100111101111","7":"111001001001001",
+ "8":"111101111101111","9":"111101111001111",":":"000010000010000","-":"000000111000000",
+ ".":"000000000000010","/":"001001010100100"," ":"000000000000000","%":"101001010100101",
+ "A":"010101111101101","B":"110101110101110","C":"111100100100111","D":"110101101101110",
+ "E":"111100110100111","F":"111100110100100","G":"011100101101011","H":"101101111101101",
+ "I":"111010010010111","J":"001001001101010","K":"101101110101101","L":"100100100100111",
+ "M":"101111111101101","N":"101111111111101","O":"010101101101010","P":"110101110100100",
+ "Q":"010101101111011","R":"110101110101101","S":"011100010001110","T":"111010010010010",
+ "U":"101101101101111","V":"101101101101010","W":"101101111111101","X":"101101010101101",
+ "Y":"101101010010010","Z":"111001010100111"
+};
+function drawText(grid, text, color){
+  const chars = String(text).toUpperCase().split("");
+  const w = chars.length * 4 - 1, x0 = Math.max(0, Math.floor((32 - w) / 2)), y0 = 1;
+  chars.forEach((ch,i) => {
+    const g = FONT[ch] || FONT[" "];
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 3; c++) {
+      if (g[r*3+c] === "1") { const x = x0 + i*4 + c, y = y0 + r; if (x < 32 && y < 8) grid[y*32+x] = color; }
+    }
+  });
+}
+function hexInt(hex){ const h = (toHex(hex) || "#FFFFFF").slice(1); return parseInt(h,16); }
+/* §6.8 GET 的 remainingSec 为 null 表示「未设目标或 NTP 未同步」，前端不自行推算 */
+function countdownSec(s){
+  if (!s || s.target == null || s.target === "") return null;
+  if ("remainingSec" in s) return s.remainingSec;
+  return targetRemainingSec(s.target);       /* 仅演示数据缺字段时兜底 */
+}
+/* §6.0 Countdown 的屏幕文案：未设目标 SET / NTP 未同步 NTP / 到时 END / 否则 12D 或 36H */
+function countdownText(s){
+  if (!s || s.target == null || s.target === "") return "SET";
+  const sec = countdownSec(s);
+  if (sec == null) return "NTP";
+  if (sec <= 0) return "END";
+  const unit = s.mode === "hours" ? "H" : "D";
+  return String(Math.min(999, Math.ceil(sec / (unit === "D" ? 86400 : 3600)))) + unit;
+}
+/* §6.0 冒号呼吸：2s 余弦一周期、峰值对齐整秒、gamma 预补偿；带秒格式常亮 */
+function breathFactor(){
+  const cos = (1 + Math.cos(Math.PI * ((Date.now()/1000) % 2))) / 2;
+  return Math.pow(cos, 2.2);
+}
+function breathColon(grid, text, factor){
+  const chars = text.split(""), x0 = Math.max(0, Math.floor((32 - (chars.length*4 - 1))/2));
+  chars.forEach((ch,i) => {
+    if (ch !== ":") return;
+    for (let r = 0; r < 5; r++) {
+      const idx = (1+r)*32 + x0 + i*4 + 1, v = grid[idx];
+      if (!v) continue;
+      const c = [(v>>16)&255,(v>>8)&255,v&255].map(n => Math.max(1, Math.round(n*factor)));
+      grid[idx] = (c[0]<<16) | (c[1]<<8) | c[2];
+    }
+  });
+}
+function demoScreen(){
+  const D = state.data, d = D.display, cur = D.apps.current, grid = new Array(256).fill(0);
+  /* §6.0 只有 Time / Countdown 回落全局 textColor，其余应用各自有出厂色 */
+  const palette = {Time:d.textColor, Countdown:d.textColor, Date:"#00AAFF", Weather:"#FFAA33",
+    Counter:"#00FFAA", Cuckoo:"#FFB43D", Timer:"#FFFFFF"};
+  const color = hexInt(palette[cur] || "#FFFFFF");
+  const now = new Date(), hh = String(now.getHours()).padStart(2,"0"), mm = String(now.getMinutes()).padStart(2,"0");
+  const withSec = d.timeFormat.indexOf("ss") >= 0;
+  const text = cur === "Time" ? (withSec ? hh+":"+mm+":"+String(now.getSeconds()).padStart(2,"0") : hh+":"+mm)
+    : cur === "Date" ? String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0")
+    : cur === "Weather" ? (D.weather.temp == null ? "NODATA" : Math.round(D.weather.temp)+"C")
+    : cur === "Countdown" ? countdownText(D.settings.Countdown)
+    : cur === "Timer" ? "05:00"
+    : cur === "Counter" ? "0042" : "CUCKOO";
+  if (d.power) {
+    /* 到时 END 以 1Hz 整字闪烁 */
+    const blinkOff = cur === "Countdown" && text === "END" && Math.floor(Date.now()/500) % 2;
+    if (!blinkOff) drawText(grid, text, color);
+    if (!blinkOff && cur === "Time" && !withSec) breathColon(grid, text, breathFactor());
+    if (d.showWeekday && (cur === "Date" || cur === "Time")) {
+      const today = (now.getDay() + 6) % 7, act = hexInt("#FFAA00"), ina = hexInt("#1e4055");
+      for (let i = 0; i < 7; i++) for (let p = 0; p < 2; p++) grid[7*32 + 6 + i*3 + p] = i === today ? act : ina;
+    }
+  }
+  return {width:32, height:8, pixels:grid};
+}
+function paintScreen(screen){
+  if (!screen || !Array.isArray(screen.pixels)) return;
+  const c = $("#led"), ctx = c.getContext("2d"), S = 40, W = 32*S, H = 8*S;
+  if (c.width !== W) { c.width = W; c.height = H; }
+  ctx.fillStyle = "#05080d"; ctx.fillRect(0,0,W,H);
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 32; x++) {
+    const v = screen.pixels[y*32+x] | 0, cx = x*S + S/2, cy = y*S + S/2, r = S*0.30;
+    if (v === 0) { ctx.fillStyle = "#101c28"; ctx.beginPath(); ctx.arc(cx,cy,S*0.22,0,Math.PI*2); ctx.fill(); continue; }
+    const hex = "#" + (v & 0xFFFFFF).toString(16).padStart(6,"0");
+    ctx.save(); ctx.shadowColor = hex; ctx.shadowBlur = 16; ctx.fillStyle = hex;
+    ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(cx-r,cy-r,r*2,r*2,5); else ctx.rect(cx-r,cy-r,r*2,r*2);
+    ctx.fill(); ctx.restore();
+  }
+}
+
+/* ---------- API 层：真实请求 + 文档一致的 mock ------------------------ */
+function fail(code,message,status,field){ apiError(code,message,status,field); }
+function syncApps(){
+  const a = state.data.apps, d = state.data.display;
+  a.enabledCount = a.apps.filter(x => x.enabled).length;
+  a.durationMs = d.appDurationMs; a.transition = d.transition;
+  a.transitionDirection = d.transitionDirection; a.transitionDurationMs = d.transitionDurationMs;
+  a.currentIndex = Math.max(0, a.apps.findIndex(x => x.name === a.current));
+  d.currentApp = a.current;
+}
+function knownIcon(name){
+  if (!name) return true;
+  return state.data.icons.builtin.icons.concat(state.data.icons.stored.icons).some(i => i.name === name);
+}
+function enabledList(){ return state.data.apps.apps.filter(a => a.enabled).map(a => a.name); }
+
+function mock(path, opt){
+  const D = state.data, m = opt.method || "GET", b = opt.body;
+  const [pathOnly, query] = String(path).split("?");
+  const qs = new URLSearchParams(query || "");
+  const seg = pathOnly.replace(/^\/api\/v1/,"").split("/").filter(Boolean);
+  const findApp = n => D.apps.apps.find(a => a.name.toLowerCase() === String(n).toLowerCase());
+  const wholeApps = () => { syncApps(); return clone(D.apps); };
+
+  if (seg[0] === "version") return clone(D.version);
+  if (seg[0] === "capabilities") return clone(D.capabilities);
+  if (seg[0] === "device") return clone(D.device);
+  if (seg[0] === "system") {
+    if (m === "PUT") {
+      const next = clone(D.system);
+      if (b.apiToken !== undefined) {
+        if (typeof b.apiToken !== "string" || b.apiToken.length < 8 || b.apiToken.length > 32) fail("validationFailed","apiToken must be 8..32 chars");
+        next.apiTokenSet = true;
+      }
+      if (b.apiAuthEnabled !== undefined) {
+        if (b.apiAuthEnabled && !next.apiTokenSet) fail("validationFailed","cannot enable auth without a token");
+        next.apiAuthEnabled = !!b.apiAuthEnabled;
+      }
+      if (b.apiToken === undefined && b.apiAuthEnabled === undefined) fail("validationFailed","at least one field required");
+      D.system = next; D.capabilities.auth = clone(next); return clone(next);
+    }
+    return clone(D.system);
+  }
+  if (seg[0] === "display") {
+    if (seg[1] === "screen") return state.screen || demoScreen();
+    if (m === "PATCH") { validateDisplay(b); Object.assign(D.display,b); syncApps(); return clone(D.display); }
+    return clone(D.display);
+  }
+  if (seg[0] === "apps") {
+    if (seg[1] === "Weather" && seg.length === 2) return clone(D.weather);
+    if (seg[1] === "Weather") {
+      if (seg[2] === "config") {
+        const hasLat = b.lat !== undefined, hasLon = b.lon !== undefined;
+        if (hasLat !== hasLon) fail("validationFailed","lat -90..90 / lon -180..180 (paired), intervalMin 1..180");
+        if (hasLat && (!Number.isFinite(+b.lat) || +b.lat < -90 || +b.lat > 90)) fail("validationFailed","lat -90..90 / lon -180..180 (paired), intervalMin 1..180");
+        if (hasLon && (!Number.isFinite(+b.lon) || +b.lon < -180 || +b.lon > 180)) fail("validationFailed","lat -90..90 / lon -180..180 (paired), intervalMin 1..180");
+        if (b.intervalMin !== undefined && (!Number.isInteger(+b.intervalMin) || +b.intervalMin < 1 || +b.intervalMin > 180)) fail("validationFailed","lat -90..90 / lon -180..180 (paired), intervalMin 1..180");
+        if (hasLat) { D.weather.lat = +b.lat; D.weather.lon = +b.lon; }
+        if (b.intervalMin !== undefined) D.weather.intervalMin = +b.intervalMin;
+        if (b.autoUpdate !== undefined) D.weather.autoUpdate = !!b.autoUpdate;
+        return clone(D.weather);
+      }
+      if (seg[2] === "data") {
+        if (b.temp === undefined && b.code === undefined && b.text === undefined) fail("validationFailed","at least one of temp/code/text required");
+        if (b.text !== undefined && new TextEncoder().encode(String(b.text)).length > 48) fail("validationFailed","text must be <=48 bytes");
+        if (b.temp !== undefined) D.weather.temp = +b.temp;
+        if (b.code !== undefined) D.weather.code = +b.code;
+        if (b.text !== undefined) D.weather.text = b.text || null;
+        if (b.code !== undefined) D.weather.condition = wmoCondition(+b.code);
+        D.weather.source = "manual"; D.weather.updatedAgoSec = 0;
+        return clone(D.weather);
+      }
+      if (seg[2] === "icons") {
+        for (const k of Object.keys(b)) {
+          if (!WEATHER_TYPES.includes(k)) fail("validationFailed","unknown weather type: " + k);
+          if (b[k] !== null && typeof b[k] !== "string") fail("validationFailed", k + " must be string or null");
+          if (!knownIcon(b[k])) fail("iconNotFound","no such icon: " + b[k],404);
+          D.weather.icons[k] = b[k] || null;
+        }
+        return clone(D.weather);
+      }
+      if (seg[2] === "refresh") {
+        if (!D.weather.autoUpdate || (!D.weather.lat && !D.weather.lon)) fail("validationFailed","autoUpdate and coordinates required");
+        D.weather.lastFetchOk = true; D.weather.lastError = null; D.weather.updatedAgoSec = 0; D.weather.source = "fetch";
+        return clone(D.weather);
+      }
+    }
+    if (seg[1] === "next" || seg[1] === "previous") {
+      const list = enabledList(), i = list.indexOf(D.apps.current);
+      const j = (i + (seg[1] === "next" ? 1 : -1) + list.length) % list.length;
+      D.apps.current = list[j] || list[0]; return wholeApps();
+    }
+    if (seg[1] === "active") {
+      const a = findApp(b.name);
+      if (!a || !a.enabled) fail("notFound","no such app or app is disabled",404);
+      D.apps.current = a.name; return wholeApps();
+    }
+    if (seg[1] === "order") {
+      if (!Array.isArray(b.disabled)) fail("validationFailed","disabled is required (may be empty)");
+      if (!b.order || !b.order.length) { if (b.order && !b.order.length) fail("validationFailed","order must name at least one app"); }
+      /* 名单以设备实际返回为准：旧固件 5 个应用、新固件含 Countdown 共 6 个都能正确判断 */
+      const roster = D.apps.apps.map(a => a.name);
+      if (b.disabled.length >= roster.length) fail("validationFailed","cannot disable all apps",400,"disabled");
+      const names = roster.map(n => n.toLowerCase());
+      if (b.disabled.some(n => !names.includes(String(n).toLowerCase()))) fail("validationFailed","unknown app in disabled",400,"disabled");
+      if (b.order) {
+        const seen = new Set(), head = [];
+        for (const n of b.order) {
+          const key = String(n).toLowerCase();
+          if (!names.includes(key) || seen.has(key)) fail("validationFailed","unknown app in order: " + n,400,"order");
+          seen.add(key); head.push(roster[names.indexOf(key)]);
+        }
+        const rest = D.apps.apps.map(a => a.name).filter(n => !head.includes(n));
+        const map = Object.fromEntries(D.apps.apps.map(a => [a.name,a]));
+        D.apps.apps = head.concat(rest).map(n => map[n]);
+      }
+      const off = b.disabled.map(n => String(n).toLowerCase());
+      D.apps.apps.forEach(a => a.enabled = !off.includes(a.name.toLowerCase()));
+      if (!enabledList().length) fail("validationFailed","cannot disable all apps",400,"disabled");
+      if (!findApp(D.apps.current) || !findApp(D.apps.current).enabled) D.apps.current = enabledList()[0];
+      return wholeApps();
+    }
+    /* /apps/{name}/settings：Timer 是模态页（不在 GET /apps 名单里），但同样有 settings 通道 */
+    if (seg[2] === "settings") {
+      const name = SETTINGS_APPS.find(n => n.toLowerCase() === String(seg[1]).toLowerCase());
+      if (!name) fail("notFound","no such app",404);
+      /* §6.8 Countdown 的 GET 响应额外带实时 remainingSec，前端不用自己算 */
+      if (name === "Countdown") {
+        D.settings[name] = D.settings[name] || {};
+        D.settings[name].remainingSec = targetRemainingSec(D.settings[name].target);
+      }
+      if (m === "GET") return clone(D.settings[name] || {});
+      const keys = SETTINGS_KEYS[name] || {}, payload = clone(b);
+      /* 与 PATCH /display 相反：先整体校验再写入，任一键非法本次全部不生效 */
+      for (const k of Object.keys(payload)) {
+        const meta = keys[k], v = payload[k];
+        if (!meta) fail("validationFailed","unknown key: " + k);
+        if (meta.t === "color" && !(v === null || v === "" || isColor(v)))
+          fail("validationFailed", k + " must be #RRGGBB, [r,g,b], 0xRRGGBB or null");
+        if (meta.t === "target" && !(v === null || v === "" || parseTarget(v)))
+          fail("validationFailed","target must be YYYY-MM-DD[THH:MM[:SS]] or null");
+        if (meta.t === "mode" && !meta.opts.includes(v))
+          fail("validationFailed","mode must be days or hours (null not allowed)");
+      }
+      for (const k of Object.keys(payload)) {
+        const meta = keys[k], v = payload[k];
+        payload[k] = meta.t === "color" ? (v === null || v === "" ? null : toHex(v))
+          : meta.t === "target" ? (v === null || v === "" ? null : String(v).trim()) : v;
+      }
+      D.settings[name] = Object.assign({}, D.settings[name], payload);
+      const out = clone(D.settings[name]);
+      if (name === "Countdown") out.remainingSec = targetRemainingSec(out.target);
+      return out;
+    }
+    /* /apps/{name} —— 其余端点只接受轮换名单里的应用 */
+    const a = findApp(seg[1]);
+    if (!a) fail("notFound","no such app",404);
+    if (seg[2] === "enabled") {
+      if (typeof b !== "boolean") fail("validationFailed","expected a bare JSON boolean");
+      if (!b && a.enabled && enabledList().length === 1) fail("validationFailed","cannot disable the last enabled app");
+      a.enabled = b;
+      if (!b && D.apps.current === a.name) D.apps.current = enabledList()[0];
+      return wholeApps();
+    }
+    if (seg[2] === "duration") {
+      const v = (b && typeof b === "object" && !Array.isArray(b)) ? b.durationMs : b;
+      if (v !== 0 && v !== null && !Number.isInteger(+v)) fail("validationFailed","durationMs must be 0, null or 1000..60000",400,"durationMs");
+      if (v !== 0 && v !== null && (+v < 1000 || +v > 60000)) fail("validationFailed","durationMs must be 0, null or 1000..60000",400,"durationMs");
+      a.durationMs = (v === 0 || v === null) ? null : +v; return wholeApps();
+    }
+    if (seg[2] === "icon") {
+      const v = b && b.icon;
+      if (v && !knownIcon(v)) fail("iconNotFound","no such icon: " + v,404);
+      if (!ICON_APPS.includes(a.name)) fail("validationFailed","app does not support icons");
+      a.icon = v || null; return wholeApps();
+    }
+    fail("notFound","route not found",404);
+  }
+  if (seg[0] === "icons") {
+    if (seg.length === 1) return clone(D.icons);
+    const name = seg[1];
+    if (m === "DELETE") {
+      const i = D.icons.stored.icons.findIndex(x => x.name === name);
+      if (i < 0) fail("notFound","no such stored icon",404);
+      D.icons.stored.icons.splice(i,1);
+      D.apps.apps.forEach(a => { if (a.icon === name) a.icon = null; });
+      WEATHER_TYPES.forEach(t => { if (D.weather.icons[t] === name) D.weather.icons[t] = null; });
+      return {ok:true};
+    }
+    if (m === "PUT") {
+      if (!/^[A-Za-z0-9_-]{1,31}$/.test(name)) fail("validationFailed","invalid icon name");
+      const buf = opt.raw;
+      if (!buf || buf.byteLength > 32768) fail("payloadTooLarge","icon exceeds 32768 bytes",413);
+      const i = D.icons.stored.icons.findIndex(x => x.name === name);
+      const item = {name,width:8,height:8,frames:1,frameMs:200,vartime:false,format:"nci2-rgb565"};
+      if (i >= 0) D.icons.stored.icons[i] = item; else D.icons.stored.icons.push(item);
+      return {ok:true,name};
+    }
+  }
+  /* §9 通知队列：1 在播 + 最多 6 待播 FIFO；name 去重 / high 打断 / ttl 过期 / 409 queueFull */
+  if (seg[0] === "notifications") {
+    const N = D.notifications, q = N.queue || (N.queue = []);
+    const snap = () => {
+      q.forEach(it => { if (it.enqueuedAt) it.ageMs = Date.now() - it.enqueuedAt; });
+      N.queuedCount = q.length;
+      return N.active ? clone(N) : {active:false, queuedCount:q.length, queue:clone(q)};
+    };
+    const play = it => {
+      N.active = true;
+      Object.assign(N,{name:it.name || "",text:it.text,durationMs:it.durationMs,hold:!!it.hold,
+        priority:it.priority || "normal",textColor:it.textColor || "#FFFFFF"});
+    };
+    const advance = () => {
+      while (q.length) {
+        const it = q.shift();
+        if (it.ttlMs && it.enqueuedAt && Date.now() - it.enqueuedAt > it.ttlMs) continue;  /* 排队过期丢弃 */
+        play(it); return;
+      }
+      N.active = false;
+      ["name","text","durationMs","hold","priority","textColor"].forEach(k => delete N[k]);
+    };
+    if (seg[1] === "active" && m === "DELETE") {
+      if (N.active) advance();
+      snap(); return {ok:true};
+    }
+    if (seg[1] === "queue" && m === "DELETE") {
+      const name = qs.get("name"), before = q.length;
+      for (let i = q.length-1; i >= 0; i--) if (name == null || q[i].name === name) q.splice(i,1);
+      snap(); return {ok:true, removed:before - q.length};
+    }
+    if (m === "POST") {
+      const len = new TextEncoder().encode(String(b.text || "")).length;
+      if (!len || len > 160) fail("validationFailed","text must be 1..160 bytes");
+      if (b.durationMs !== undefined && b.durationMs !== 0 && (+b.durationMs < 500 || +b.durationMs > 600000)) fail("validationFailed","durationMs must be 0 or 500..600000");
+      const pr = b.priority === undefined ? "normal" : b.priority;
+      if (pr !== "normal" && pr !== "high") fail("validationFailed","priority must be normal or high");
+      const ttl = b.ttlMs === undefined ? 0 : +b.ttlMs;
+      if (ttl !== 0 && (!Number.isInteger(ttl) || ttl < 1000)) fail("validationFailed","ttlMs must be 0 or >= 1000");
+      const item = {name:b.name || "", text:b.text, durationMs:b.durationMs === undefined ? 5000 : +b.durationMs,
+        hold:!!b.hold, priority:pr, ttlMs:ttl, textColor:b.textColor || "#FFFFFF",
+        ageMs:0, enqueuedAt:Date.now()};
+      /* name 非空：active / 队列里同名原位更新，不新增条目 */
+      if (item.name) {
+        if (N.active && N.name === item.name) { play(item); return snap(); }
+        const i = q.findIndex(x => x.name === item.name);
+        if (i >= 0) { q[i] = Object.assign({}, q[i], item); return snap(); }
+      }
+      if (!N.active) { play(item); return snap(); }
+      if (q.length >= 6) fail("queueFull","notification queue is full (6 pending)",409);
+      if (pr === "high" && !N.hold) {
+        /* 打断非 hold 的当前通知：被打断的回队首续播 */
+        q.unshift({name:N.name || "",text:N.text,durationMs:N.durationMs,hold:false,
+          priority:N.priority || "normal",ttlMs:0,textColor:N.textColor || "#FFFFFF",
+          ageMs:0,enqueuedAt:Date.now()});
+        play(item); return snap();
+      }
+      if (pr === "high") q.unshift(item); else q.push(item);   /* 当前 hold 时 high 排队首 */
+      return snap();
+    }
+    return snap();
+  }
+  fail("notFound","route not found",404);
+}
+
+/* 请求层：base 恒为 origin（http://192.168.1.50），所有调用传完整 /api/v1/... 路径。
+   - 代理模式 base="" → 请求落在本页同源，由 proxy.mjs 转发，无 CORS / 无本地网络访问拦截
+   - 直连模式 base=设备 origin；令牌走 ?token= 让 GET 保持「简单请求」，少一次预检 */
+function netHint(e){
+  if (e && e.name === "AbortError")
+    return "请求 8 秒超时：设备无响应。检查 IP、是否同一网段、防火墙是否放行 80 端口。";
+  if (!e || e instanceof TypeError || /Failed to fetch|NetworkError|Load failed/i.test(e.message || ""))
+    return "请求没到设备或被浏览器拦下，两种常见原因：① IP / 端口不对、设备离线或不在同一网段；② 从 file://（origin: null）或 https 页面访问局域网 IP 触发本地网络访问策略，此时固件 CORS 头也救不了。用 curl 自检或改走「本地代理」。";
+  return "";
+}
+async function api(path, opt = {}){
+  const method = opt.method || "GET", started = performance.now();
+  let result;
+  try {
+    if (!state.live) { await sleep(140); result = mock(path,opt); }
+    else {
+      let url = state.base + path;
+      const headers = {};
+      if (state.token) {
+        if (state.mode === "direct") url += (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(state.token);
+        else headers["X-Auth-Token"] = state.token;   // 同源代理：不落进 URL / 日志
+      }
+      let body;
+      if (opt.raw !== undefined) { headers["Content-Type"] = "application/octet-stream"; body = opt.raw; }
+      else if (opt.body !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(opt.body); }
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), opt.timeout || 8000);
+      let res;
+      try { res = await fetch(url, {method, headers, body, signal:ctrl.signal}); }
+      catch (e) { e.hint = netHint(e); throw e; }
+      finally { clearTimeout(timer); }
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) apiError(json?.error?.code || "httpError", json?.error?.message || ("HTTP " + res.status), res.status, json?.error?.field);
+      result = json;
+    }
+    log(method, path, "200", Math.round(performance.now() - started));
+    return result;
+  } catch (e) {
+    if (e && e.hint) state.lastHint = e.hint;
+    log(method, path, String(e.status || "ERR"), Math.round(performance.now() - started), true);
+    throw e;
+  }
+}
+
+/* ---------- 反馈：toast / 日志 / 确认弹窗 / busy ---------------------- */
+function toast(title, msg, kind = "info"){
+  const el = document.createElement("div");
+  el.className = "toast " + kind;
+  el.setAttribute("role","alert");
+  el.innerHTML = "<div><strong>" + esc(title) + "</strong><span>" + esc(msg || "") + "</span></div>";
+  $("#toasts").appendChild(el);
+  setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity 200ms"; setTimeout(() => el.remove(),210); }, kind === "bad" ? 6500 : 3600);
+}
+function log(method, path, status, ms, bad){
+  state.logs.unshift({method, path, status, ms, bad, at:new Date()});
+  if (state.logs.length > 60) state.logs.length = 60;
+  renderLog();
+}
+function renderLog(){
+  const host = $("#logList");
+  $("#logCount").textContent = state.logs.length + " 条";
+  if (!state.logs.length) { host.innerHTML = '<div class="empty"><strong>暂无请求</strong>连接设备或操作任意控件后，这里会记录每次 API 调用。</div>'; return; }
+  host.innerHTML = state.logs.slice(0,30).map(l =>
+    '<div class="log-line' + (l.bad ? " bad" : "") + '"><span class="m">' + esc(l.method) + '</span><span class="p">' + esc(l.path) +
+    '</span><span class="s">' + esc(l.status) + " · " + l.ms + "ms</span></div>").join("");
+}
+function confirmBox(title, body, label = "确认执行"){
+  return new Promise(resolve => {
+    const host = $("#modalHost");
+    host.innerHTML = '<div class="modal-mask"><div class="modal" role="dialog" aria-modal="true" aria-label="' + esc(title) + '">' +
+      "<h2>" + esc(title) + "</h2><p>" + body + "</p>" +
+      '<div class="btn-row"><button class="btn" data-c="0" type="button">取消</button><button class="btn btn-danger" data-c="1" type="button">' + esc(label) + "</button></div></div></div>";
+    const close = v => { host.innerHTML = ""; resolve(v); };
+    host.querySelector('[data-c="0"]').onclick = () => close(false);
+    host.querySelector('[data-c="1"]').onclick = () => close(true);
+    host.querySelector(".modal-mask").onclick = e => { if (e.target.classList.contains("modal-mask")) close(false); };
+    host.querySelector('[data-c="1"]').focus();
+  });
+}
+async function run(title, fn, btn){
+  const spin = document.createElement("span"); spin.className = "spin";
+  if (btn) { btn.disabled = true; btn.classList.add("busy"); btn.prepend(spin); }
+  try {
+    await fn();
+    toast("已完成", title, "ok");
+    return true;
+  } catch (e) {
+    toast(e.code || "请求失败", (e.message || "未知错误") + (e.field ? " · field: " + e.field : "") + (e.hint ? " ｜ " + e.hint : ""), "bad");
+    return false;
+  } finally { if (btn) { spin.remove(); btn.disabled = false; btn.classList.remove("busy"); } }
+}
+
+/* ---------- 读取 / 渲染 ----------------------------------------------- */
+async function refreshAll(silent){
+  if (state.live) {
+    const paths = ["/api/v1/capabilities","/api/v1/version","/api/v1/system","/api/v1/device",
+      "/api/v1/display","/api/v1/apps","/api/v1/apps/Weather","/api/v1/icons","/api/v1/notifications"];
+    const results = await Promise.allSettled(paths.map(p => api(p)));
+    results.forEach((r,i) => { if (r.status === "fulfilled") {
+      const p = paths[i], v = r.value;
+      if (p.endsWith("capabilities")) state.data.capabilities = v;
+      else if (p.endsWith("version")) state.data.version = v;
+      else if (p.endsWith("system")) state.data.system = v;
+      else if (p.endsWith("device")) state.data.device = v;
+      else if (p.endsWith("display")) state.data.display = v;
+      else if (p.endsWith("apps")) state.data.apps = v;
+      else if (p.endsWith("Weather")) state.data.weather = v;
+      else if (p.endsWith("icons")) state.data.icons = v;
+      else if (p.endsWith("notifications")) state.data.notifications = v;
+    }});
+    /* §6.8 逐应用设置没有批量端点：按设备实际名单逐个 GET。Timer 不在 /apps 里但有
+       自己的 settings；旧固件没有的新应用会 404，这里静默跳过，不把演示数据掺进实时状态 */
+    const names = Array.from(new Set((state.data.apps?.apps || []).map(a => a.name).concat("Timer")));
+    state.data.settings = {};
+    const sr = await Promise.allSettled(names.map(n => api("/api/v1/apps/" + n + "/settings")));
+    sr.forEach((r,i) => { if (r.status === "fulfilled") state.data.settings[names[i]] = r.value; });
+    const failed = results.filter(r => r.status === "rejected").length, sf = sr.filter(r => r.status === "rejected").length;
+    if ((failed || sf) && !silent) toast("部分数据未取到", failed + " 个端点、" + sf + " 个应用设置读取失败（旧固件可能不支持该应用）", "warn");
+  }
+  renderAll();
+  await refreshScreen();
+}
+async function refreshScreen(){
+  try {
+    const s = state.live ? await api("/api/v1/display/screen") : demoScreen();
+    state.screen = s; paintScreen(s);
+    $("#ledMode").textContent = state.live ? "实时帧" : "演示帧 · " + (state.data.apps.current || "");
+  } catch (_) { /* 保留上一帧，不打断配置 */ }
+}
+function renderAll(){
+  renderStatus(); renderOverview(); renderDisplay(); renderApps(); renderAppSettings();
+  renderWeather(); renderIcons(); renderNotifications(); renderSystem(); renderLog();
+}
+function setStatus(live, text){
+  $("#statusPill").dataset.live = live;
+  $("#statusTxt").textContent = text;
+}
+function fmtBytes(n){ return (n/1024).toFixed(1) + " KB"; }
+function fmtUptime(ms){ const s = Math.floor(ms/1000), h = Math.floor(s/3600), m = Math.floor((s%3600)/60); return h + "h " + String(m).padStart(2,"0") + "m"; }
+function boolChip(v,on,off){ return '<span class="chip ' + (v ? "ok" : "off") + '">' + (v ? on : off) + "</span>"; }
+function kv(rows){ return rows.map(([k,v]) => "<dt>" + esc(k) + "</dt><dd>" + v + "</dd>").join(""); }
+function renderStatus(){
+  const v = state.data.version.version || "—";
+  $("#verTxt").textContent = "FW " + v;
+  if (state.live) setStatus("true","已连接 · " + (state.data.device.ip || hostLabel()));
+  else setStatus("demo","演示数据");
+}
+function renderOverview(){
+  const d = state.data.display, dev = state.data.device, a = state.data.apps;
+  $("#powerLabel").textContent = d.power ? "关屏" : "开屏";
+  $("#ovMetrics").innerHTML =
+    '<div class="metric-item"><span>用户亮度</span><strong class="amber">' + d.brightness + " / 255</strong></div>" +
+    '<div class="metric-item"><span>实际亮度</span><strong>' + d.actualBrightness + " / 255</strong></div>" +
+    '<div class="metric-item"><span>当前应用</span><strong class="cyan" style="font-size:15px">' + esc(a.current) + "</strong></div>" +
+    '<div class="metric-item"><span>启用应用</span><strong class="mint">' + a.enabledCount + " / " + a.apps.length + "</strong></div>";
+  $("#ovKv").innerHTML = kv([
+    ["电源", boolChip(d.power,"开启","已关屏")],
+    ["轮换间隔", d.appDurationMs === 0 ? "不自动轮换" : (d.appDurationMs/1000).toFixed(1) + " s"],
+    ["过渡", esc(d.transition) + " · " + d.transitionDurationMs + " ms"],
+    ["夜间模式", boolChip(d.nightMode,"开启","关闭")],
+    ["设备 ID", esc(dev.id || "—")],
+    ["IP / AP", esc(dev.ip || "—") + " / " + esc(dev.apIp || "—")],
+    ["WiFi", dev.wifiConnected ? esc(dev.rssi) + " dBm" : "未连接"],
+    ["运行时长 / 堆", fmtUptime(dev.uptimeMs || 0) + " / " + fmtBytes(dev.freeHeap || 0)],
+    ["NTP", esc(dev.ntpTz || "—") + " · " + esc(dev.ntpServer || "—")],
+    ["屏幕布局", esc(d.layout || "—")]
+  ]);
+}
+function bindInputs(root){
+  $$("[data-bind]", root).forEach(el => {
+    const path = el.dataset.bind.split("."), v = state.data[path[0]] ? state.data[path[0]][path[1]] : undefined;
+    const t = el.dataset.type;
+    if (t === "bool") el.checked = !!v;
+    else if (t === "color") el.value = toHex(v) || "#FFFFFF";
+    else el.value = v == null ? "" : v;
+    delete el.dataset.dirty;
+  });
+  $$('[data-color-for]', root).forEach(p => { const src = $("#" + p.dataset.colorFor); p.value = toHex(src.value) || "#ffffff"; });
+}
+function dirtyInputs(root){
+  $$("[data-bind]", root).forEach(el => {
+    const mark = () => {
+      el.dataset.dirty = "1"; state.dirty.add(el.dataset.bind);
+      const n = state.dirty.size;
+      $("#dirtyChip").textContent = n + " 项待保存";
+      $("#saveCount").textContent = n + " 项待保存";
+      if (el.dataset.bind === "display.brightness") $("#brightnessVal").textContent = el.value;
+      if (el.dataset.bind === "display.textColor") { const p = $('[data-color-for="d-textColor"]'); p.value = toHex(el.value) || "#ffffff"; }
+      renderNightViz();
+    };
+    el.addEventListener("input", mark); el.addEventListener("change", mark);
+  });
+}
+function renderNightViz(){
+  const s = $("#d-nightStartHour").value, e = $("#d-nightEndHour").value;
+  const cross = +s > +e;
+  $("#nightViz").querySelector("span").innerHTML = "当前区间：<strong>" + esc(s) + ":00 → " + esc(e) + ":00</strong>" +
+    (cross ? "（跨零点：23:00–06:59 这类写法）" : "（同日区间）") + "，终点不含。";
+}
+function renderDisplay(force){
+  /* 保护未提交的表单：状态刷新不覆盖用户正在编辑的显示设置 */
+  if (!force && state.dirty.size) {
+    toast("有未保存的显示更改","本次刷新未覆盖表单，请先「应用更改」或「放弃更改」","warn");
+    return;
+  }
+  const sel = $("#d-transition");
+  if (!sel.options.length) sel.innerHTML = (state.data.capabilities.transitions || TRANSITIONS).map(t => "<option>" + t + "</option>").join("");
+  bindInputs($("#v-display"));
+  state.dirty.clear();
+  $("#dirtyChip").textContent = "0 项待保存"; $("#saveCount").textContent = "0 项待保存";
+  $("#brightnessVal").textContent = state.data.display.brightness;
+  renderNightViz();
+}
+function collectDisplay(){
+  const body = {};
+  $$('#v-display [data-bind][data-dirty="1"]').forEach(el => {
+    const key = el.dataset.bind.split(".")[1], t = el.dataset.type;
+    body[key] = t === "bool" ? el.checked : t === "int" ? +el.value : t === "float" ? +el.value : el.value;
+  });
+  return body;
+}
+function iconOptions(sel, emptyLabel){
+  const all = state.data.icons.builtin.icons.concat(state.data.icons.stored.icons).map(i => i.name);
+  return '<option value="">' + esc(emptyLabel || "— 未绑定（用出厂默认）—") + "</option>" + all.map(n =>
+    '<option value="' + esc(n) + '"' + (n === sel ? " selected" : "") + ">" + esc(n) + "</option>").join("");
+}
+function renderApps(){
+  const D = state.data, a = D.apps;
+  $("#enabledChip").textContent = a.enabledCount + " / " + a.apps.length + " 启用";
+  /* §6.0：Cuckoo / Countdown 支持单图标绑定；Weather 走 7 种类型的 /Weather/icons */
+  const iconable = n => ICON_APPS.includes(n);
+  $("#appList").innerHTML = a.apps.map((app,i) =>
+    '<div class="row' + (app.enabled ? "" : " is-off") + '" data-app="' + esc(app.name) + '">' +
+      '<span class="pill" style="width:24px;justify-content:center">' + (i+1) + "</span>" +
+      '<div class="grow"><div class="name">' + esc(app.name) + (app.name === a.current ? ' <span class="chip ok">当前</span>' : "") + "</div>" +
+      '<div class="meta">' + (app.enabled ? "参与轮换" : "已停用（保留位置与图标绑定）") +
+      " · 出厂图标 " + (app.defaultIcon ? esc(app.defaultIcon) : (app.name === "Countdown" ? "无（数字全宽居中）" : "无")) + "</div></div>" +
+      '<div class="ctl"><button class="btn btn-sm" data-act="app-up" data-i="' + i + '" aria-label="上移 ' + esc(app.name) + '">↑</button>' +
+      '<button class="btn btn-sm" data-act="app-down" data-i="' + i + '" aria-label="下移 ' + esc(app.name) + '">↓</button></div>' +
+      '<div class="ctl"><span class="hint">时长</span><input class="input mono" type="number" min="0" step="1000" placeholder="跟随全局" value="' +
+        (app.durationMs == null ? "" : app.durationMs) + '" data-duration="' + esc(app.name) + '" aria-label="' + esc(app.name) + ' 显示时长覆盖"></div>' +
+      '<div class="ctl"><span class="hint">图标</span>' + (iconable(app.name)
+        ? '<select class="select mono" data-icon="' + esc(app.name) + '" aria-label="' + esc(app.name) + ' 图标绑定">' +
+            iconOptions(app.icon, app.name === "Countdown" ? "— 未绑定（数字全宽居中）—" : null) + "</select>"
+        : app.name === "Weather" ? '<span class="pill">7 类型分别绑定 · 见天气页</span>'
+        : '<span class="pill">不支持图标</span>') + "</div>" +
+      '<div class="ctl"><label class="switch"><input type="checkbox" data-enabled="' + esc(app.name) + '"' + (app.enabled ? " checked" : "") +
+        ' aria-label="' + esc(app.name) + ' 启用"><span class="track"></span></label>' +
+      '<button class="btn btn-sm" data-act="app-active" data-name="' + esc(app.name) + '"' + (app.enabled ? "" : " disabled") + '>切到</button></div>' +
+    "</div>").join("");
+}
+function settingField(n, k, meta, cur){
+  const id = "set-" + n + "-" + k, v = cur[k], ds = 'data-setting="' + n + ":" + k + '"';
+  if (meta.t === "color")
+    return '<div class="field"><label class="field-label" for="' + id + '"><code>' + k + '</code> <span class="hint">回退：' + esc(meta.fb) + '</span></label>' +
+      '<div class="field-row"><input class="input mono" id="' + id + '" type="text" placeholder="null = 清除覆盖" value="' +
+      esc(v == null ? "" : toHex(v) || "") + '" ' + ds + '><input type="color" data-color-for="' + id + '" value="' +
+      (toHex(v) || "#ffffff") + '" aria-label="选择 ' + esc(k) + ' 颜色"></div></div>';
+  if (meta.t === "target")
+    return '<div class="field"><label class="field-label" for="' + id + '"><code>target</code> <span class="hint">本地时间 · 空 = 清除目标（SET）</span></label>' +
+      '<div class="field-row"><input class="input mono" id="' + id + '" type="text" placeholder="YYYY-MM-DD 或 YYYY-MM-DDTHH:MM" value="' +
+      esc(v == null ? "" : v) + '" ' + ds + '></div>' +
+      '<div class="btn-row" style="margin-top:8px"><span class="hint">快捷填入</span>' +
+      '<button class="btn btn-sm" data-act="cd-preset" data-days="7" type="button">+7 天</button> ' +
+      '<button class="btn btn-sm" data-act="cd-preset" data-days="30" type="button">+30 天</button> ' +
+      '<button class="btn btn-sm" data-act="cd-preset" data-days="clear" type="button">清除</button></div>' +
+      '<p class="field-hint" style="margin-top:8px">日期可不带时间（当天 00:00）；清除后显示 <code>SET</code>，NTP 未同步显示 <code>NTP</code>，到时 <code>END</code> 闪烁。</p></div>';
+  if (meta.t === "mode")
+    return '<div class="field"><label class="field-label" for="' + id + '"><code>mode</code> <span class="hint">必填 · 不可为 null</span></label>' +
+      '<div class="field-row"><select class="select mono" id="' + id + '" ' + ds + '>' +
+      meta.opts.map(o => '<option value="' + o + '"' + ((v || "days") === o ? " selected" : "") + '>' + o +
+        (o === "days" ? " — 12D 剩余天数（向上取整）" : " — 36H 剩余小时（向上取整）") + "</option>").join("") +
+      '</select></div><p class="field-hint">数字最多 3 位（上限 999）。</p></div>';
+  return "";
+}
+function countdownStatus(cur){
+  if (cur.target == null || cur.target === "") return '<span class="chip">未设目标 · 屏幕显示 SET</span>';
+  const sec = countdownSec(cur);
+  if (sec == null) return '<span class="chip">NTP 未同步 · 屏幕显示 NTP</span>';
+  if (sec <= 0) return '<span class="chip ok">已到时 · END 以 1Hz 闪烁</span>';
+  const unit = cur.mode === "hours" ? "H" : "D", n = Math.min(999, Math.ceil(sec / (unit === "D" ? 86400 : 3600)));
+  return '<span class="chip ok">显示 ' + n + unit + '</span> <span class="hint">' + esc(readableRemain(sec)) +
+    ' · <code>remainingSec</code> 由设备实时返回</span>';
+}
+function renderAppSettings(){
+  const D = state.data;
+  $("#appSettings").innerHTML = SETTINGS_APPS.map(n => {
+    const keys = SETTINGS_KEYS[n] || {}, cur = D.settings[n] || {};
+    if (!Object.keys(keys).length) return '<div class="card" style="box-shadow:none;background:var(--bg-2)"><h3>' + n +
+      '</h3><p class="hint" style="margin-top:8px">该应用没有声明可配置键，固件返回 <code>{}</code>。它使用自己的动画图标。</p></div>';
+    return '<div class="card" style="box-shadow:none;background:var(--bg-2)"><div class="card-head"><h3>' + n +
+      '</h3><span class="endpoint">PATCH /apps/' + n + '/settings</span></div>' +
+      (n === "Countdown" ? '<div class="alert info" style="margin-bottom:12px"><svg class="ico"><use href="#i-info"/></svg><span>' +
+        countdownStatus(cur) + ' · 普通轮换应用，可绑定左侧 8×8 图标；未绑定时数字全宽居中。</span></div>' : "") +
+      (n === "Timer" ? '<div class="alert info" style="margin-bottom:12px"><svg class="ico"><use href="#i-info"/></svg><span>' +
+        '模态页面：长按 SELECT 进入，1..99 分钟，<code>GET /apps</code> 不返回它，不能排序 / 停用 / 设时长。左侧沙漏帧动画，到时发 <code>TIME UP</code> 常驻通知。</span></div>' : "") +
+      Object.keys(keys).map(k => settingField(n,k,keys[k],cur)).join("") +
+      '<button class="btn btn-primary btn-sm" data-act="save-settings" data-name="' + n + '">保存 ' + n + " 设置</button></div>";
+  }).join("");
+}
+function renderWeather(){
+  const w = state.data.weather;
+  $("#weatherKv").innerHTML = kv([
+    ["当前温度", w.temp == null ? "无数据" : esc(w.temp) + " ℃（显示取整 " + Math.round(w.temp) + "）"],
+    ["WMO 码 / 状况", (w.code == null ? "—" : esc(w.code)) + " / " + esc(w.condition || "—")],
+    ["自定义文字", w.text ? esc(w.text) + ' <span class="chip">接管显示</span>' : "—"],
+    ["数据来源", esc(w.source || "none")],
+    ["更新于", w.updatedAgoSec == null ? "—" : w.updatedAgoSec + " 秒前"],
+    ["位置", esc(w.lat) + ", " + esc(w.lon)],
+    ["自动拉取 / 周期", boolChip(w.autoUpdate,"开启","关闭") + " " + w.intervalMin + " min"]
+  ]);
+  $("#weatherDiag").innerHTML = '<div class="alert ' + (w.lastFetchOk ? "ok" : "danger") + '"><svg class="ico"><use href="#i-' +
+    (w.lastFetchOk ? "check" : "alert") + '"/></svg><span>最近一次拉取：' + (w.lastFetchOk ? "<strong>成功</strong>" : "<strong>失败</strong> · " + esc(w.lastError || "未知原因")) +
+    "。失败后 60s 重试（不等完整周期）；HTTPS 请求跑在独立 FreeRTOS 任务，画面与 HTTP 服务不受影响。</span></div>";
+  $("#w-lat").value = w.lat == null ? "" : w.lat;
+  $("#w-lon").value = w.lon == null ? "" : w.lon;
+  $("#w-interval").value = w.intervalMin;
+  $("#w-auto").checked = !!w.autoUpdate;
+  $("#weatherIcons").innerHTML = WEATHER_TYPES.map(t =>
+    '<div class="row"><div class="grow"><div class="name">' + t + '</div><div class="meta">未绑定 = 固件内置程序位图 · 内置名 weather_' + t + "</div></div>" +
+    '<select class="select mono" data-wicon="' + t + '" aria-label="' + t + ' 天气图标">' + iconOptions((w.icons || {})[t]) + "</select></div>").join("");
+}
+function iconRow(it, stored){
+  return '<div class="row"><div class="grow"><div class="name">' + esc(it.name) + (it.name === "boot" ? ' <span class="chip">开机动画</span>' : "") + "</div>" +
+    '<div class="meta">' + it.width + "×" + it.height + " · " + it.frames + " 帧" +
+    (it.frameMs ? " · " + it.frameMs + "ms" : "") + (it.vartime ? " · VARTIME" : "") +
+    (it.format ? " · " + esc(it.format) : " · PROGMEM") + "</div></div>" +
+    (stored ? '<button class="btn btn-sm btn-danger" data-act="del-icon" data-name="' + esc(it.name) + '">删除</button>' : '<span class="pill">内置</span>') + "</div>";
+}
+function renderIcons(){
+  const D = state.data.icons, bi = D.builtin.icons || [], st = D.stored.icons || [];
+  $("#iconChip").textContent = (bi.length + st.length) + " 个图标 · " + st.length + " 个已上传";
+  $("#builtinList").innerHTML = bi.length ? bi.map(i => iconRow(i,false)).join("") : '<div class="empty"><strong>无内置图标</strong>固件未注册 PROGMEM 图标。</div>';
+  $("#storedList").innerHTML = st.length ? st.map(i => iconRow(i,true)).join("") :
+    '<div class="empty"><strong>还没有上传图标</strong>用右侧表单上传 NCI2 文件（≤32 KB），上传后即可在「应用 / 天气」里绑定。</div>';
+}
+function renderNotifications(){
+  const n = state.data.notifications, q = n.queue || [], pending = q.length;
+  $("#notifChip").textContent = (n.active ? "在播 1 条" : "无活动通知") + (pending ? " · " + pending + " 条待播" : "");
+  $("#notifChip").className = "chip " + (n.active ? "ok" : "");
+  $("#notifKv").innerHTML = kv([
+    ["在播", n.active ? boolChip(true,"播放中","") : '<span class="chip off">没有活动通知</span>'],
+    ["待播队列", pending + " / 6 条"],
+    ...(n.active ? [
+      ["名称", esc(n.name || "—")], ["文字", esc(n.text || "—")],
+      ["时长", n.durationMs === 0 ? "滚动完自动结束" : n.durationMs + " ms"],
+      ["优先级", n.priority === "high" ? '<span class="chip">high</span>' : esc(n.priority || "normal")],
+      ["常驻", boolChip(n.hold,"是","否")], ["颜色", esc(toHex(n.textColor) || "#FFFFFF")]
+    ] : [["说明", "关闭当前通知会自动从队列弹下一条；DELETE 幂等"]])
+  ]);
+  $("#notifQueue").innerHTML = q.length ? q.map((it,i) =>
+    '<div class="row"><span class="pill" style="width:24px;justify-content:center">' + (i+1) + "</span>" +
+      '<div class="grow"><div class="name">' + esc(it.text || "—") +
+      (it.priority === "high" ? ' <span class="chip">high</span>' : "") +
+      (it.hold ? ' <span class="chip ok">hold</span>' : "") + "</div>" +
+      '<div class="meta">' + (it.name ? "name " + esc(it.name) + " · " : "") + (it.durationMs || 0) +
+      " ms · ttl " + (it.ttlMs || 0) + " ms · 已排队 " + Math.round((it.ageMs || 0)/1000) + " s</div></div>" +
+      (it.name ? '<button class="btn btn-sm" data-act="del-queue-name" data-name="' + esc(it.name) + '">移除同名</button>'
+               : '<span class="pill">匿名</span>') + "</div>").join("")
+    : '<div class="empty"><strong>待播队列为空</strong>新通知会排到这里，当前播完自动接下一条。</div>';
+}
+function renderSystem(){
+  const s = state.data.system, d = state.data.device, c = state.data.capabilities;
+  $("#systemKv").innerHTML = kv([
+    ["鉴权状态", boolChip(s.apiAuthEnabled,"已开启","关闭（同网段可调用）")],
+    ["令牌", boolChip(s.apiTokenSet,"已设置（不回显）","未设置")],
+    ["请求头", esc(s.authHeader || "X-Auth-Token")]
+  ]);
+  $("#s-auth").checked = !!s.apiAuthEnabled;
+  $("#deviceKv").innerHTML = kv([
+    ["固件版本", esc(state.data.version.version || "—")],
+    ["矩阵尺寸", (c.width || 32) + " × " + (c.height || 8)],
+    ["图标上限", fmtBytes(c.icons?.maxBytes || 32768) + " / 名称 ≤ " + (c.icons?.maxNameLength || 31)],
+    ["过渡效果数", (c.transitions || TRANSITIONS).length + " 种"],
+    ["支持格式", (c.icons?.formats || []).map(esc).join(", ") || "—"],
+    ["设备 / 主机名", esc(d.id || "—") + " / " + esc(d.hostname || "—")],
+    ["IP / AP IP", esc(d.ip || "—") + " / " + esc(d.apIp || "—")],
+    ["WiFi / RSSI", d.wifiConnected ? "已连接 · " + d.rssi + " dBm" : "未连接"],
+    ["运行时长", fmtUptime(d.uptimeMs || 0)],
+    ["可用堆", fmtBytes(d.freeHeap || 0)],
+    ["NTP", esc(d.ntpTz || "—") + " · " + esc(d.ntpServer || "—")]
+  ]);
+  $("#capJson").textContent = JSON.stringify(c,null,2);
+  $("#snapshotPreview").textContent = JSON.stringify(snapshot(),null,2);
+}
+function snapshot(){
+  const D = state.data;
+  return {_meta:{source:"docs/API.md §13", contract:"2026-11-11", firmware:D.version.version, at:new Date().toISOString()},
+    display:clone(D.display), apps:clone(D.apps), weather:clone(D.weather),
+    /* 只导出可写键：remainingSec 是 GET 附带的实时只读值，提交会 400 */
+    settings:Object.fromEntries(SETTINGS_APPS.map(n => [n, writableSettings(n, D.settings[n])])),
+    iconNames:{builtin:D.icons.builtin.icons.map(i=>i.name), stored:D.icons.stored.icons.map(i=>i.name)}};
+}
+
+/* ---------- 导航 ------------------------------------------------------- */
+function go(view){
+  $$(".view").forEach(v => v.hidden = v.id !== "v-" + view);
+  $$(".nav-btn").forEach(b => b.setAttribute("aria-current", b.dataset.view === view ? "page" : "false"));
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+$$(".nav-btn").forEach(b => b.addEventListener("click", () => go(b.dataset.view)));
+
+/* ---------- 连接 -------------------------------------------------------
+   地址写法全兼容：192.168.1.50 / 192.168.1.50:8080 / NeoClock_xxx.local /
+   http://192.168.1.50 / http://192.168.1.50/api/v1/display
+   统一归一化为 origin（不含 /api/v1），避免与调用路径拼成双前缀。        */
+function normalizeBase(v){
+  let s = String(v || "").trim();
+  if (!s) return "";
+  if (/^https:\/\//i.test(s)) s = "http://" + s.slice(8);   // 设备只有 80/HTTP
+  if (!/^https?:\/\//i.test(s)) s = "http://" + s;
+  s = s.replace(/\/+$/, "").replace(/\/api\/v\d+(?:\/.*)?$/i, "").replace(/\/+$/, "");
+  try {
+    const u = new URL(s);
+    if (!u.hostname || u.username || u.password || !/^[A-Za-z0-9._:\[\]-]+$/.test(u.hostname)) return "";
+    const rawHost = s.replace(/^https?:\/\//i, "").split("/")[0];   // 保留 .local 名的原始大小写
+    return u.protocol + "//" + rawHost;
+  } catch (_) { return ""; }
+}
+function hostLabel(){
+  return state.mode === "proxy" ? (PROXY_DEVICE || "127.0.0.1") : (state.base.replace(/^https?:\/\//,"") || "—");
+}
+function showHint(html){ $("#connHintTxt").innerHTML = html; $("#connHint").hidden = false; }
+function hideHint(){ $("#connHint").hidden = true; }
+function syncConnUI(){
+  const proxy = state.mode === "proxy";
+  $("#host").disabled = proxy;
+  $("#host").title = proxy ? "由本地代理指定设备地址" : "支持 IP、带端口、mDNS .local 或完整 URL";
+  $("#btnConnect").textContent = proxy ? "连接代理" : "连接设备";
+  if (proxy) showHint("<strong>同源代理模式</strong>：页面和 API 都走 <code>127.0.0.1</code>，由本地代理转发到设备，浏览器不会产生跨域预检或本地网络访问拦截。设备地址在启动代理时指定；若还没启动，运行 <code>node proxy.mjs 192.168.1.50</code>。");
+  else if (location.protocol === "file:") showHint("<strong>当前是 file:// 直连</strong>：页面 <code>origin: null</code>，Chrome 的本地网络访问策略可能直接拦掉对 192.168.x.x 的请求；固件若未实现 API.md §1.3 的 OPTIONS 204 预检，写操作也会失败。连不上就切到「本地代理」。");
+  else showHint("<strong>直连模式</strong>：请求从本页直接发到设备 <code>http://&lt;host&gt;:80</code>，需要固件带齐 API.md §1.3 的 CORS 与 OPTIONS 204 预检响应。若浏览器提示本地网络访问权限、或请求被拦截，切到「本地代理」即可绕开。地址支持 <code>192.168.1.50</code> / <code>IP:端口</code> / <code>NeoClock_xxxxxx.local</code>。");
+}
+async function connect(btn){
+  const mode = $("#mode").value;
+  if (mode === "proxy" && !PROXY && !/^https?:$/.test(location.protocol))
+    return toast("代理模式需要 HTTP 页面","请运行 node proxy.mjs 后打开 http://127.0.0.1:8788/","bad");
+  const base = mode === "proxy" ? "" : normalizeBase($("#host").value);
+  if (mode === "direct" && !base)
+    return toast("地址不合法","支持 192.168.1.50 / 192.168.1.50:8080 / NeoClock_xxxxxx.local / 完整 URL","bad");
+  const prev = {live:state.live, base:state.base, token:state.token, mode:state.mode, data:clone(state.data)};
+  stopPoll(); state.lastHint = "";
+  state.base = base; state.token = $("#token").value.trim(); state.mode = mode; state.live = true;
+  setStatus("demo","连接中…");
+  const ok = await run("设备状态已同步", async () => {
+    state.data.capabilities = await api("/api/v1/capabilities");
+    state.data.version = await api("/api/v1/version");
+    await refreshAll(true);
+  }, btn);
+  if (ok) {
+    setStatus("true","已连接 · " + (state.data.device.ip || hostLabel()));
+    startPoll(); hideHint();
+    lsSet("cuckoo.host", $("#host").value.trim()); lsSet("cuckoo.mode", mode);
+    toast("设备已连接", (mode === "proxy" ? "同源代理 → " : "直连 ") + hostLabel(), "ok");
+  } else {
+    Object.assign(state,prev); renderAll(); setStatus("error","连接失败");
+    const ip = $("#host").value.trim().replace(/^https?:\/\//i,"").split("/")[0];
+    showHint("<strong>连接失败</strong>：" + esc(state.lastHint || "请检查地址、令牌与设备是否在同一网段。") +
+      (mode === "direct" ? " 最省事的做法是改用同源代理：<code>node proxy.mjs " + esc(ip) + "</code>，然后打开 <code>http://127.0.0.1:8788/</code>。" :
+        (PROXY ? " 确认代理已启动、设备 IP 与令牌无误。" : " 当前页面不是由 proxy.mjs 托管的：请运行 <code>node proxy.mjs &lt;设备IP&gt;</code>，并从 <code>http://127.0.0.1:8788/</code> 打开。")));
+    toast("保持演示模式","没有改动设备状态；按提示切换连接方式后重试","warn");
+  }
+}
+$("#btnConnect").addEventListener("click", ev => connect(ev.currentTarget));
+$("#mode").addEventListener("change", () => {
+  state.mode = $("#mode").value;
+  if (state.live) { stopPoll(); state.live = false; state.data = clone(DEMO); state.screen = null; renderAll(); refreshScreen(); setStatus("demo","演示数据"); }
+  syncConnUI();
+});
+$("#connHintClose").addEventListener("click", hideHint);
+$("#btnDemo").addEventListener("click", () => {
+  stopPoll(); state.live = false; state.mode = $("#mode").value; state.data = clone(DEMO); state.screen = null;
+  renderAll(); refreshScreen(); setStatus("demo","演示数据"); syncConnUI();
+  toast("已切换到演示模式","数据来自 API.md §13 快照，所有操作在本地模拟","info");
+});
+function startPoll(){
+  stopPoll();
+  state.poll = setInterval(() => {
+    if (document.hidden || !state.live || !$("#ledAuto").checked) return;
+    refreshScreen();
+  }, 3000);
+}
+function stopPoll(){ if (state.poll) { clearInterval(state.poll); state.poll = null; } }
+/* 演示模式的冒号呼吸 / END 闪烁：设备是 40 FPS 高刷，这里 10 FPS 近似；
+   直接重绘 canvas，不经 api()，否则操作日志会被帧请求刷屏 */
+function startDemoAnim(){
+  setInterval(() => {
+    if (state.live || document.hidden || !$("#ledAuto").checked) return;
+    const v = $("#v-overview"); if (!v || v.hidden) return;
+    paintScreen(demoScreen());
+  }, 100);
+}
+
+/* ---------- 显示页提交 ------------------------------------------------- */
+dirtyInputs($("#v-display"));
+/* 颜色选择器与文本输入双向联动：用委托，动态生成的逐应用设置控件同样生效 */
+
+async function saveDisplay(btn){
+  const body = collectDisplay();
+  if (!Object.keys(body).length) return toast("没有待保存的更改","先修改任意字段再应用","info");
+  try { validateDisplay(body); } catch (e) { return toast("校验未通过",e.message,"bad"); }
+  const ok = await run("显示设置已下发", async () => {
+    const d = await api("/api/v1/display",{method:"PATCH",body});
+    state.data.display = d; renderDisplay(true); renderOverview(); await refreshScreen();
+  }, btn);
+  if (!ok && state.live) await refreshAll(true);   // 无事务：失败后重新读取真实状态
+}
+function discard(){ renderDisplay(true); toast("已放弃更改","表单恢复为设备当前值","info"); }
+
+/* ---------- 表单辅助 --------------------------------------------------- */
+function num(id){ const v = $("#" + id).value.trim(); return v === "" ? undefined : +v; }
+function str(id, def){ const v = $("#" + id).value; return v === "" ? def : v; }
+function bytes(s){ return new TextEncoder().encode(s || "").length; }
+function collectSettings(name){
+  const body = {}, keys = SETTINGS_KEYS[name] || {};
+  $$('[data-setting^="' + name + ':"').forEach(el => {
+    const k = el.dataset.setting.split(":")[1], meta = keys[k], v = el.value.trim();
+    if (!meta) return;                                  /* 只读键（如 remainingSec）不提交 */
+    body[k] = meta.t === "mode" ? v : (v === "" ? null : v);
+  });
+  return body;
+}
+/* 快照只保留可写键：Countdown 的 remainingSec 是 GET 附带的实时值，PATCH 会报 unknown key */
+function writableSettings(name, src){
+  const out = {}, keys = Object.keys(SETTINGS_KEYS[name] || {});
+  keys.forEach(k => { if (src && src[k] !== undefined) out[k] = src[k]; });
+  return out;
+}
+function collectOrder(){
+  const order = $$("#appList .row").map(r => r.dataset.app);
+  const disabled = $$("#appList [data-enabled]").filter(el => !el.checked).map(el => el.dataset.enabled);
+  return {order,disabled};
+}
+
+/* ---------- 动作分发 --------------------------------------------------- */
+document.addEventListener("click", async e => {
+  const btn = e.target.closest("[data-act]");
+  if (!btn || btn.disabled) return;
+  const act = btn.dataset.act, D = state.data;
+  switch (act) {
+    case "refresh": await run("状态已刷新", () => refreshAll(true), btn); break;
+    case "clear-log": state.logs = []; renderLog(); break;
+    case "power": await run(D.display.power ? "已关屏" : "已开屏", async () => {
+        D.display = await api("/api/v1/display",{method:"PATCH",body:{power:!D.display.power}});
+        renderOverview(); renderDisplay(); await refreshScreen();
+      }, btn); break;
+    case "bright": await run("亮度已调整", async () => {
+        const v = Math.max(10,Math.min(255,D.display.brightness + (+btn.dataset.delta)));
+        D.display = await api("/api/v1/display",{method:"PATCH",body:{brightness:v}});
+        renderOverview(); renderDisplay();
+      }, btn); break;
+    case "next": case "prev": await run("已切换应用", async () => {
+        D.apps = await api("/api/v1/apps/" + (act === "next" ? "next" : "previous"),{method:"POST"});
+        D.display.currentApp = D.apps.current;
+        renderApps(); renderOverview(); await refreshScreen();
+      }, btn); break;
+    case "save-display": await saveDisplay(btn); break;
+    case "discard": discard(); break;
+
+    case "app-up": case "app-down": {
+      const i = +btn.dataset.i, j = act === "app-up" ? i-1 : i+1;
+      if (j < 0 || j >= D.apps.apps.length) return;
+      const arr = D.apps.apps; [arr[i],arr[j]] = [arr[j],arr[i]];
+      renderApps(); toast("顺序已暂存","点击「保存顺序与停用表」才会写入设备","info"); break;
+    }
+    case "app-active": await run("已切到 " + btn.dataset.name, async () => {
+        D.apps = await api("/api/v1/apps/active",{method:"PUT",body:{name:btn.dataset.name,fast:false}});
+        D.display.currentApp = D.apps.current; renderApps(); renderOverview(); await refreshScreen();
+      }, btn); break;
+    case "save-order": {
+      const body = collectOrder();
+      if (body.disabled.length >= D.apps.apps.length)
+        return toast("不能全部停用","至少保留 1 个启用的应用（400 validationFailed）","bad");
+      await run("顺序与停用表已写入", async () => {
+        D.apps = await api("/api/v1/apps/order",{method:"PUT",body});
+        renderApps(); renderOverview();
+      }, btn); break;
+    }
+    case "app-toggle": break; // 由 change 事件处理
+    case "cd-preset": {
+      const el = $("#set-Countdown-target");
+      if (el) {
+        if (btn.dataset.days === "clear") el.value = "";
+        else { const d = new Date(); d.setDate(d.getDate() + (+btn.dataset.days)); d.setHours(0,0,0,0); el.value = localStamp(d); }
+        el.dispatchEvent(new Event("input",{bubbles:true}));
+        toast("目标时刻已填入","点「保存 Countdown 设置」提交 PATCH","info");
+      }
+      break;
+    }
+    case "save-settings": {
+      const name = btn.dataset.name, body = collectSettings(name);
+      await run(name + " 设置已保存", async () => {
+        const s = await api("/api/v1/apps/" + name + "/settings",{method:"PATCH",body});
+        D.settings[name] = s; renderAppSettings();
+      }, btn); break;
+    }
+
+    case "weather-config": {
+      const lat = num("w-lat"), lon = num("w-lon");
+      if ((lat === undefined) !== (lon === undefined)) return toast("经纬度必须成对","只给一个会被设备返回 400","bad");
+      const body = {autoUpdate:$("#w-auto").checked, intervalMin:+str("w-interval","10")};
+      if (lat !== undefined) { body.lat = lat; body.lon = lon; }
+      await run("天气数据源已保存", async () => { D.weather = await api("/api/v1/apps/Weather/config",{method:"PUT",body}); renderWeather(); }, btn); break;
+    }
+    case "weather-refresh": await run("已排入一次拉取", async () => {
+        D.weather = await api("/api/v1/apps/Weather/refresh",{method:"POST"}); renderWeather();
+      }, btn); break;
+    case "weather-push": {
+      const body = {}, t = num("w-temp"), c = num("w-code"), text = $("#w-text").value;
+      if (t !== undefined) body.temp = t;
+      if (c !== undefined) body.code = c;
+      if (text !== "") body.text = text;
+      if (!Object.keys(body).length) return toast("至少给一个字段","temp / code / text 三选一","bad");
+      if (body.text !== undefined && bytes(body.text) > 48) return toast("文字超长","text 上限 48 字节","bad");
+      await run("已推送天气数据", async () => { D.weather = await api("/api/v1/apps/Weather/data",{method:"PUT",body}); renderWeather(); await refreshScreen(); }, btn); break;
+    }
+    case "weather-icons": {
+      const body = {};
+      $$("[data-wicon]").forEach(s => { const v = s.value; const old = (D.weather.icons || {})[s.dataset.wicon] || "";
+        if (v !== old) body[s.dataset.wicon] = v === "" ? null : v; });
+      if (!Object.keys(body).length) return toast("没有改动","选择要绑定的图标后再保存","info");
+      await run("天气图标绑定已更新", async () => { D.weather = await api("/api/v1/apps/Weather/icons",{method:"PUT",body}); renderWeather(); }, btn); break;
+    }
+
+    case "upload": {
+      const name = $("#up-name").value.trim(), file = $("#up-file").files[0];
+      if (!/^[A-Za-z0-9_-]{1,31}$/.test(name)) return toast("图标名不合法","1..31 字符，只允许 A-Z a-z 0-9 _ -","bad");
+      if (!file) return toast("请选择文件","需要 .nci NCI2 原始字节流","bad");
+      if (file.size > 32768) return toast("文件过大","上限 32768 字节（413 payloadTooLarge）","bad");
+      const buf = await file.arrayBuffer();
+      await run("图标 " + name + " 已上传", async () => {
+        await api("/api/v1/icons/" + encodeURIComponent(name),{method:"PUT",raw:buf});
+        D.icons = await api("/api/v1/icons"); renderIcons(); renderApps(); renderWeather();
+        $("#up-name").value = ""; $("#up-file").value = "";
+        $("#up-size").textContent = "≤ 32 768 字节；同名上传 = 覆盖内容，绑定关系不变、缓存自动失效";
+      }, btn); break;
+    }
+    case "del-icon": {
+      const name = btn.dataset.name;
+      const yes = await confirmBox("删除图标 " + esc(name) + "？",
+        "这会<strong>自动解绑</strong>所有引用它的应用与天气类型：应用立即回到 <code>defaultIcon</code>，NVS 绑定一并清掉。" +
+        (name === "boot" ? " <code>boot</code> 是保留名，删除后将回到内置开机动画。" : "") + " 此操作不可撤销。", "删除图标");
+      if (!yes) return;
+      await run("已删除 " + name, async () => {
+        await api("/api/v1/icons/" + encodeURIComponent(name),{method:"DELETE"});
+        D.icons = await api("/api/v1/icons"); renderIcons(); renderApps(); renderWeather();
+      }, btn); break;
+    }
+
+    case "send-notif": {
+      const text = $("#n-text").value;
+      if (!bytes(text)) return toast("文字不能为空","text 为必填，1..160 字节","bad");
+      const body = {text, name:$("#n-name").value, textColor:toHex($("#n-color").value) || "#FFFFFF",
+        hold:$("#n-hold").checked, durationMs:+str("n-duration","5000"),
+        priority:$("#n-priority").value, ttlMs:+str("n-ttl","0")};
+      await run("通知已入队", async () => { D.notifications = await api("/api/v1/notifications",{method:"POST",body}); renderNotifications(); await refreshScreen(); }, btn); break;
+    }
+    case "dismiss-notif": await run("通知已关闭", async () => {
+        await api("/api/v1/notifications/active",{method:"DELETE"});
+        D.notifications = await api("/api/v1/notifications"); renderNotifications();
+      }, btn); break;
+    case "clear-queue": await run("待播队列已清空", async () => {
+        await api("/api/v1/notifications/queue",{method:"DELETE"});
+        D.notifications = await api("/api/v1/notifications"); renderNotifications();
+      }, btn); break;
+    case "del-queue-name": await run("已移除同名通知", async () => {
+        await api("/api/v1/notifications/queue?name=" + encodeURIComponent(btn.dataset.name),{method:"DELETE"});
+        D.notifications = await api("/api/v1/notifications"); renderNotifications();
+      }, btn); break;
+
+    case "save-system": {
+      const token = $("#s-token").value.trim(), enabled = $("#s-auth").checked;
+      if (enabled && !token && !D.system.apiTokenSet) return toast("需要先设置令牌","开启鉴权前必须已有令牌（400）","bad");
+      const body = {apiAuthEnabled:enabled};
+      if (token) body.apiToken = token;
+      const yes = await confirmBox("确认修改鉴权设置？",
+        enabled ? "开启后<strong>所有</strong> <code>/api/v1/*</code> 请求都必须带 <code>X-Auth-Token</code> 或 <code>?token=</code>。<strong>忘记令牌只能恢复出厂</strong>。修改立刻生效。" :
+          "关闭后同网段任何人都能调用 API。", "保存并生效");
+      if (!yes) return;
+      await run("鉴权设置已生效", async () => {
+        D.system = await api("/api/v1/system",{method:"PUT",body});
+        if (token) { state.token = token; $("#token").value = token; }
+        $("#s-token").value = ""; renderSystem();
+      }, btn); break;
+    }
+    case "export": {
+      const blob = new Blob([JSON.stringify(snapshot(),null,2)],{type:"application/json"});
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+      a.download = "cuckoo-snapshot-" + new Date().toISOString().slice(0,10) + ".json"; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href),1000);
+      toast("快照已导出","图标仅导出名字，字节文件需单独备份","ok"); break;
+    }
+    case "restore": {
+      const f = $("#restoreFile").files[0];
+      if (!f) return toast("请先选择快照文件","点击「选择快照文件」后再还原","info");
+      let snap;
+      try { snap = JSON.parse(await f.text()); }
+      catch (_) { return toast("快照文件无法解析","请选择本页导出的 JSON 文件","bad"); }
+      if (!snap || typeof snap !== "object") return toast("快照格式不对","缺少 display / apps / weather 字段","bad");
+      const yes = await confirmBox("按文档顺序还原配置？",
+        "将按 <strong>图标 → 绑定 → 轮换 → 逐应用设置 → 显示</strong> 串行写入。图标字节不在快照里，仅按名字重新绑定；任何一步失败即停止。", "开始还原");
+      if (!yes) return;
+      toast("开始还原","按文档顺序串行写入，每一步都记录在总览的操作日志里","info");
+      await run("配置还原完成", async () => {
+        const B = "/api/v1";
+        /* ① 图标绑定（字节文件不在快照里，只能按名字重绑） */
+        for (const app of (snap.apps?.apps || [])) if (app.icon && ICON_APPS.includes(app.name)) {
+          try { await api(B + "/apps/" + app.name + "/icon",{method:"PUT",body:{icon:app.icon}}); } catch (_) {}
+        }
+        /* ② 轮换顺序、停用表、单应用时长 */
+        if (snap.apps?.apps) await api(B + "/apps/order",{method:"PUT",body:{order:snap.apps.apps.map(a=>a.name),
+          disabled:snap.apps.apps.filter(a=>!a.enabled).map(a=>a.name)}});
+        for (const app of (snap.apps?.apps || [])) if (app.durationMs != null)
+          await api(B + "/apps/" + app.name + "/duration",{method:"PUT",body:{durationMs:app.durationMs}});
+        /* ③ 逐应用设置（过滤只读键与旧快照里的未知键） */
+        for (const [n,st] of Object.entries(snap.settings || {})) {
+          const body = writableSettings(n, st);
+          if (Object.keys(body).length) await api(B + "/apps/" + n + "/settings",{method:"PATCH",body});
+        }
+        /* ④ 天气配置与图标 */
+        if (snap.weather) {
+          const w = snap.weather;
+          await api(B + "/apps/Weather/config",{method:"PUT",body:{lat:w.lat,lon:w.lon,autoUpdate:w.autoUpdate,intervalMin:w.intervalMin}});
+          const icons = Object.fromEntries(Object.entries(w.icons || {}).filter(([,v])=>v));
+          if (Object.keys(icons).length) await api(B + "/apps/Weather/icons",{method:"PUT",body:icons});
+        }
+        /* ⑤ 显示设置 */
+        if (snap.display) {
+          const keys = ["brightness","power","appDurationMs","transition","transitionDirection","transitionDurationMs",
+            "timeFormat","dateFormat","showWeekday","textColor","nightMode","nightBrightness","nightStartHour","nightEndHour","gamma"];
+          const body = {}; keys.forEach(k => { if (snap.display[k] !== undefined) body[k] = snap.display[k]; });
+          await api(B + "/display",{method:"PATCH",body:validateDisplay(body)});
+        }
+        await refreshAll(true);
+      }, btn); break;
+    }
+  }
+});
+
+/* ---------- change 事件：单应用开关 / 时长 / 图标绑定 ----------------- */
+$("#appList").addEventListener("change", async e => {
+  const el = e.target, D = state.data;
+  if (el.dataset.enabled) {
+    const name = el.dataset.enabled, checked = el.checked;
+    const ok = await run(checked ? "已启用 " + name : "已停用 " + name, async () => {
+      D.apps = await api("/api/v1/apps/" + name + "/enabled",{method:"PUT",body:checked});
+      renderApps(); renderOverview();
+    }, null);
+    if (!ok) renderApps();
+  } else if (el.dataset.duration) {
+    const name = el.dataset.duration, raw = el.value.trim();
+    const v = raw === "" ? null : +raw;
+    const ok = await run(name + " 时长已更新", async () => {
+      D.apps = await api("/api/v1/apps/" + name + "/duration",{method:"PUT",body:{durationMs:v}});
+      renderApps();
+    }, null);
+    if (!ok) renderApps();
+  } else if (el.dataset.icon) {
+    const name = el.dataset.icon, v = el.value;
+    const ok = await run(name + " 图标已绑定", async () => {
+      D.apps = await api("/api/v1/apps/" + name + "/icon",{method:"PUT",body:{icon:v || null}});
+      renderApps(); await refreshScreen();
+    }, null);
+    if (!ok) renderApps();
+  }
+});
+$("#weatherIcons").addEventListener("change", () => {});
+
+/* ---------- 字节计数 / 颜色联动 / 文件大小 --------------------------- */
+const nText = $("#n-text");
+nText.addEventListener("input", () => { const n = bytes(nText.value); const el = $("#n-bytes");
+  el.textContent = n + " / 160 B"; el.classList.toggle("over", n > 160); });
+$("#w-text").addEventListener("input", () => { const n = bytes($("#w-text").value); const el = $("#w-text-bytes");
+  el.textContent = n + " / 48 B"; el.classList.toggle("over", n > 48); });
+document.addEventListener("input", e => {
+  const el = e.target;
+  if (el.dataset && el.dataset.colorFor) {
+    const src = document.getElementById(el.dataset.colorFor);
+    if (src) {
+      src.value = el.value.toUpperCase();
+      if (src.dataset.bind) {
+        src.dataset.dirty = "1"; state.dirty.add(src.dataset.bind);
+        const n = state.dirty.size;
+        $("#dirtyChip").textContent = n + " 项待保存"; $("#saveCount").textContent = n + " 项待保存";
+      } else src.dispatchEvent(new Event("input", {bubbles:true}));
+    }
+  }
+  if (el.dataset && el.dataset.setting) {
+    const picker = $('[data-color-for="set-' + el.dataset.setting.replace(":","-") + '"]');
+    if (picker) picker.value = toHex(el.value) || "#ffffff";
+  }
+});
+$("#up-file").addEventListener("change", () => {
+  const f = $("#up-file").files[0];
+  $("#up-size").textContent = f ? "已选择 " + f.name + " · " + f.size.toLocaleString() + " 字节" + (f.size > 32768 ? "（超过上限）" : "") : "≤ 32 768 字节";
+  $("#up-size").style.color = f && f.size > 32768 ? "var(--red)" : "";
+  if (f && !$("#up-name").value) $("#up-name").value = f.name.replace(/\.[^.]+$/,"").replace(/[^A-Za-z0-9_-]/g,"_").slice(0,31);
+});
+
+/* ---------- 启动 ------------------------------------------------------- */
+(function boot(){
+  const qs = new URLSearchParams(location.search);
+  const m = qs.get("mode"), h = qs.get("host");
+  const forceDirect = m === "direct" || (!!h && m !== "proxy");   // URL 参数优先于代理注入
+  if (PROXY && !forceDirect) {
+    $("#mode").value = "proxy";
+    $("#host").value = PROXY_DEVICE || "127.0.0.1";
+  } else {
+    const saved = lsGet("cuckoo.host");
+    if (h) $("#host").value = h; else if (saved) $("#host").value = saved;
+    $("#mode").value = (m === "proxy" || m === "direct") ? m : (h ? "direct" : (PROXY ? "proxy" : (lsGet("cuckoo.mode") || "direct")));
+    if (qs.get("token")) $("#token").value = qs.get("token");
+  }
+  state.mode = $("#mode").value;
+  syncConnUI();
+  renderAll(); refreshScreen(); startDemoAnim();
+  const auto = (PROXY && !forceDirect) || !!h;
+  if (auto && qs.get("autoconnect") !== "0") {
+    toast("正在连接设备", (PROXY && !forceDirect) ? "检测到同源代理，自动连接中…" : "按 URL 参数自动连接 " + $("#host").value, "info");
+    setTimeout(() => connect($("#btnConnect")), 200);
+  } else {
+    toast("演示模式已就绪", "填设备 IP 后连接；或运行 node proxy.mjs <IP> 走无跨域的同源代理", "info");
+  }
+})();
+</script>
+</body>
+</html>

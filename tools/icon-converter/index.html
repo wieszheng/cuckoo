@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NeoClock Icon Converter</title>
+<style>
+:root{--bg:#0b1020;--card:#151b2e;--line:#2b3554;--txt:#eef3ff;--sub:#9aa8c7;--acc:#49a7ff;--ok:#36d399;--err:#ff5c7a}*{box-sizing:border-box}body{margin:0;background:linear-gradient(135deg,#081020,#121a31);color:var(--txt);font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}.wrap{max-width:980px;margin:0 auto;padding:24px}.grid{display:grid;grid-template-columns:1fr 360px;gap:18px}.card{background:rgba(21,27,46,.92);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:0 12px 38px rgba(0,0,0,.28)}h1{margin:0 0 4px;font-size:24px}h2{font-size:15px;margin:0 0 12px}h3{font-size:13px;margin:18px 0 8px;color:var(--sub)}.sub{color:var(--sub);font-size:13px;margin:0 0 18px}.row{display:grid;gap:8px;margin:12px 0}.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0 14px}label{font-size:12px;color:var(--sub);font-weight:700}input,select,button{font:inherit}input,select{width:100%;background:#0d1324;border:1px solid var(--line);border-radius:10px;color:var(--txt);padding:10px}input[type=checkbox]{width:auto;accent-color:var(--acc)}button{border:0;border-radius:10px;background:var(--acc);color:#fff;padding:10px 14px;font-weight:800;cursor:pointer}button.secondary{background:#27324f}button.danger{background:#a83f5a}button:disabled{opacity:.55;cursor:not-allowed}.actions{display:flex;gap:10px;flex-wrap:wrap}.check-row{display:flex;align-items:center;gap:9px;margin:12px 0;color:var(--sub);font-size:13px}.preview{display:grid;gap:12px;place-items:center}.matrix{display:grid;gap:2px;background:#050812;border:1px solid var(--line);padding:10px;border-radius:12px}.px{width:16px;height:16px;background:#000;border-radius:3px}.info{font-size:12px;color:var(--sub);line-height:1.7;word-break:break-all}.log{white-space:pre-wrap;background:#080c18;border:1px solid var(--line);border-radius:12px;padding:12px;min-height:92px;color:#c9d6ff;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}.ok{color:var(--ok)}.err{color:var(--err)}.list{display:grid;gap:8px}.list-item{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#0d1324;border:1px solid var(--line);border-radius:10px;padding:9px 10px;font-size:12px}.list-item button{padding:6px 9px;font-size:11px}.screen-matrix{display:grid;gap:1px;background:#050812;padding:6px;border:1px solid var(--line);border-radius:8px}.screen-px{width:10px;height:10px;background:#000}@media(max-width:820px){.grid{grid-template-columns:1fr}.wrap{padding:14px}.px{width:12px;height:12px}.screen-px{width:8px;height:8px}}</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>NeoClock Icon Converter</h1>
+  <p class="sub">NeoClock 图标转换器与设备 API 控制台</p>
+  <div class="grid">
+    <section class="card">
+      <h2>输入</h2>
+      <div class="row"><label>PNG / GIF 文件</label><input id="file" type="file" accept="image/png,image/gif"></div>
+      <div class="row"><label>PNG / GIF 图片 URL（支持跨域且允许 CORS 的地址）</label><input id="imageUrl" type="url" value="https://developer.lametric.com/content/apps/icon_thumbs/18327"></div>
+      <div class="row"><label>目标尺寸</label><select id="size"><option value="8x8">8 x 8 图标</option><option value="32x8">32 x 8 横幅</option></select></div>
+      <div class="row"><label>GIF 帧间隔覆盖，毫秒。0 = 使用 GIF 原始延迟</label><input id="frameMs" type="number" min="0" max="5000" value="0"></div>
+      <div class="row"><label>最大帧数</label><input id="maxFrames" type="number" min="1" max="60" value="60"></div>
+      <div class="row"><label>图标名称，用于上传到 /api/v1/icons/{name}</label><input id="iconName" value="time" maxlength="31"></div>
+      <div class="row"><label>设备地址，例如 http://192.168.1.55</label><input id="device" placeholder="http://192.168.1.55"></div>
+      <div class="row"><label>API Token，设备开启鉴权时必填</label><input id="apiToken" type="password" placeholder="留空表示设备未开启鉴权"></div>
+      <div class="actions">
+        <button id="convert">转换</button>
+        <button id="convertUrl" class="secondary">拉取 URL 并转换</button>
+        <button id="download" class="secondary" disabled>下载 .nci</button>
+        <button id="upload" disabled>上传到设备</button>
+      </div>
+      <p class="info">建议命名：<b>time</b> 会替换时间页图标，<b>date</b> 会替换日期页图标。NCI2 内部使用 RGB565 + 逐帧延时表（VARTIME），小文件、低内存、ESP32 直接渲染。</p>
+    </section>
+    <section class="card preview">
+      <h2>预览</h2>
+      <div id="matrix" class="matrix"></div>
+      <div id="meta" class="info">尚未转换</div>
+    </section>
+  </div>
+  <section class="card" style="margin-top:18px">
+    <h2>上传已有 .nci 文件</h2>
+    <p class="sub">直接把现成的 NCI2 图标（如 json_to_nci2.py 生成的布谷鸟动画）传到设备，无需重新转换</p>
+    <div class="form-grid">
+      <div class="row"><label>NCI2 文件（.nci）</label><input id="nciFile" type="file" accept=".nci,application/octet-stream"></div>
+      <div class="row"><label>图标名称，用于上传到 /api/v1/icons/{name}</label><input id="nciFileName" maxlength="31" placeholder="留空则从文件名自动填充"></div>
+    </div>
+    <div class="actions"><button id="uploadNci">上传到设备</button></div>
+    <div class="info" id="nciFileMeta">未选择文件</div>
+  </section>
+  <section class="card" style="margin-top:18px">
+    <h2>设备 API 控制台</h2>
+    <div class="row"><label>连接状态</label><div class="actions"><button id="connectDevice">连接并读取配置</button><button id="refreshDevice" class="secondary">刷新设备状态</button></div><div class="info" id="apiStatus">请填写设备地址后连接</div></div>
+    <h3>显示配置（GET/PATCH /api/v1/display）</h3>
+    <div class="form-grid">
+      <div class="row"><label for="cfgBrightness">亮度（0–255）</label><input id="cfgBrightness" type="number" min="0" max="255"></div>
+      <div class="row"><label for="cfgAppDuration">应用自动切换间隔（ms，0=关闭）</label><input id="cfgAppDuration" type="number" min="0" step="1000"></div>
+      <div class="row"><label for="cfgTransition">转场效果</label><select id="cfgTransition"><option value="none">无</option><option value="slide">滑动</option><option value="fade">淡入淡出</option><option value="wipe">擦除</option><option value="dissolve">溶解</option><option value="zoom">缩放</option></select></div>
+      <div class="row"><label for="cfgTransitionDuration">转场时长（0–3000 ms）</label><input id="cfgTransitionDuration" type="number" min="0" max="3000"></div>
+      <div class="row"><label for="cfgTimeFormat">时间格式</label><select id="cfgTimeFormat"><option>HH:mm</option><option>HH:mm:ss</option><option>H:mm</option><option>h:mmA</option><option>h:mm:ssA</option></select></div>
+      <div class="row"><label for="cfgDateFormat">日期格式</label><select id="cfgDateFormat"><option>MM-DD</option><option>DD.MM</option><option>YY-MM-DD</option><option>MM/DD</option></select></div>
+      <div class="row"><label for="cfgNightBrightness">夜间亮度（0–255）</label><input id="cfgNightBrightness" type="number" min="0" max="255"></div>
+      <div class="row"><label for="cfgNightStart">夜间模式开始小时（0–23）</label><input id="cfgNightStart" type="number" min="0" max="23"></div>
+      <div class="row"><label for="cfgNightEnd">夜间模式结束小时（0–23）</label><input id="cfgNightEnd" type="number" min="0" max="23"></div>
+      <div class="row"><label for="cfgTextColor">全局文字颜色（app 未单独设色时使用）</label><input id="cfgTextColor" type="color"></div>
+      <div class="row"><label for="cfgGamma">Gamma（0.5–4.0，低亮度保色，1.0=关）</label><input id="cfgGamma" type="number" min="0.5" max="4" step="0.1" value="2.2"></div>
+    </div>
+    <label class="check-row"><input id="cfgPower" type="checkbox">显示屏电源开启</label>
+    <label class="check-row"><input id="cfgShowWeekday" type="checkbox">日期页显示星期指示条</label>
+    <label class="check-row"><input id="cfgNightMode" type="checkbox">启用夜间模式</label>
+    <div class="actions"><button id="saveDisplay">应用显示配置</button></div>
+    <h3>应用控制（/api/v1/apps）</h3>
+    <div class="form-grid"><div class="row"><label for="activeApp">当前应用</label><select id="activeApp"></select></div></div>
+    <div class="actions"><button id="setActiveApp">切换应用</button><button id="previousApp" class="secondary">上一个</button><button id="nextApp" class="secondary">下一个</button></div>
+    <div class="form-grid"><div class="row"><label for="appIcon">应用图标（PUT /api/v1/apps/{name}/icon）</label><select id="appIcon"></select></div></div>
+    <div class="actions"><button id="setAppIcon">设为图标</button><button id="clearAppIcon" class="secondary">恢复默认</button></div>
+    <label class="check-row"><input id="appEnabled" type="checkbox">启用该应用，参与轮换（PUT /api/v1/apps/{name}/enabled）</label>
+    <h3>应用个性化设置（GET/PATCH /api/v1/apps/{name}/settings）</h3>
+    <div class="form-grid" id="appSettingsGrid"><div class="info">选择应用后自动读取</div></div>
+    <div class="actions"><button id="saveAppSettings">应用颜色设置</button><button id="resetAppSettings" class="secondary">全部恢复出厂色</button></div>
+    <div class="form-grid"><div class="row"><label for="appDuration">单独显示时长（ms，留空=跟随全局）</label><input id="appDuration" type="number" min="1000" max="60000" step="500" placeholder="1000–60000"></div></div>
+    <div class="actions"><button id="saveAppDuration">应用时长</button><button id="clearAppDuration" class="secondary">恢复跟随全局</button></div>
+    <h3>天气图标（PUT /api/v1/apps/Weather/icons）</h3>
+    <div class="form-grid">
+      <div class="row"><label for="weatherCondition">天气类型</label><select id="weatherCondition"><option value="sun">sun 晴</option><option value="suncloud">suncloud 多云</option><option value="cloud">cloud 阴</option><option value="fog">fog 雾</option><option value="rain">rain 雨</option><option value="snow">snow 雪</option><option value="storm">storm 雷暴</option></select></div>
+      <div class="row"><label for="weatherIcon">绑定图标（可用上传的动画 NCI2）</label><select id="weatherIcon"></select></div>
+    </div>
+    <div class="actions"><button id="setWeatherIcon">绑定图标</button><button id="clearWeatherIcon" class="secondary">解绑</button><button id="pullWeather" class="secondary">立即拉取天气</button></div>
+    <pre class="info" id="weatherInfo">尚未读取</pre>
+    <h3>设备与屏幕状态（/api/v1/device、/api/v1/version、/api/v1/display/screen）</h3>
+    <pre class="info" id="deviceInfo">尚未连接</pre>
+    <div class="actions"><button id="refreshScreen" class="secondary">读取屏幕像素</button></div>
+    <div class="screen-matrix" id="screenMatrix"></div>
+    <h3>设备图标管理（GET/DELETE /api/v1/icons）</h3>
+    <div class="actions"><button id="refreshIcons" class="secondary">刷新图标列表</button></div>
+    <h3>内置图标</h3>
+    <div class="list" id="builtinIcons"><div class="info">尚未读取</div></div>
+    <h3>自定义图标</h3>
+    <div class="list" id="storedIcons"><div class="info">尚未读取</div></div>
+    <h3>通知控制（GET/POST/DELETE /api/v1/notifications）</h3>
+    <div class="form-grid">
+      <div class="row"><label for="notificationName">通知名称（可选）</label><input id="notificationName" maxlength="64" placeholder="例如：天气提醒"></div>
+      <div class="row"><label for="notificationDuration">显示时长（ms，0=滚动完成后关闭）</label><input id="notificationDuration" type="number" min="0" max="600000" step="500" value="5000"></div>
+      <div class="row"><label for="notificationColor">文字颜色</label><input id="notificationColor" type="color" value="#ffffff"></div>
+    </div>
+    <div class="row"><label for="notificationText">通知内容（1–160 UTF-8 字节）</label><textarea id="notificationText" maxlength="160" rows="3" style="width:100%;resize:vertical;background:#0d1324;border:1px solid var(--line);border-radius:10px;color:var(--txt);padding:10px;font:inherit"></textarea></div>
+    <label class="check-row"><input id="notificationHold" type="checkbox">持续显示，直到手动关闭</label>
+    <div class="actions"><button id="sendNotification">发送通知</button><button id="refreshNotification" class="secondary">读取通知状态</button><button id="dismissNotification" class="danger">关闭当前通知</button></div>
+    <pre class="info" id="notificationState">尚未读取通知状态</pre>
+  </section>
+  <section class="card" style="margin-top:18px">
+    <h2>日志</h2>
+    <div id="log" class="log"></div>
+  </section>
+</div>
+<canvas id="canvas"></canvas>
+<script>
+const $=id=>document.getElementById(id);let nciBlob=null,nciName='icon.nci',previewFrames=[],previewTimer=null;
+function log(msg,cls=''){const line=document.createElement('div');if(cls)line.className=cls;line.textContent=msg;$('log').appendChild(line)}
+function clearLog(){$('log').textContent=''}
+function rgb565(r,g,b){return ((r>>3)<<11)|((g>>2)<<5)|(b>>3)}
+function parseSize(){const [w,h]=$('size').value.split('x').map(Number);return{w,h}}
+function validName(s){return /^[A-Za-z0-9_-]{1,31}$/.test(s)}
+function makeNci(frames,w,h){const header=12,table=frames.length*2,bytes=header+table+frames.length*w*h*2;const buf=new ArrayBuffer(bytes);const v=new DataView(buf);v.setUint8(0,78);v.setUint8(1,67);v.setUint8(2,73);v.setUint8(3,50);v.setUint8(4,w);v.setUint8(5,h);v.setUint8(6,frames.length);v.setUint8(7,3);v.setUint16(8,Math.max(30,frames[0].delay||200),true);v.setUint16(10,0,true);let o=header;for(const fr of frames){v.setUint16(o,Math.max(30,fr.delay||200),true);o+=2}for(const fr of frames){for(let i=0;i<w*h;i++){const p=fr.pixels[i]||[0,0,0,0];const val=p[3]===0?0:rgb565(p[0],p[1],p[2]);v.setUint16(o,val,true);o+=2}}return new Blob([buf],{type:'application/octet-stream'})}
+function renderPreview(frames,w,h){previewFrames=frames;if(previewTimer)clearInterval(previewTimer);let idx=0;const m=$('matrix');m.style.gridTemplateColumns=`repeat(${w},auto)`;function draw(){m.innerHTML='';const fr=previewFrames[idx];for(const p of fr.pixels){const d=document.createElement('div');d.className='px';d.style.background=p[3]===0?'#000':`rgb(${p[0]},${p[1]},${p[2]})`;m.appendChild(d)}idx=(idx+1)%previewFrames.length}draw();if(frames.length>1)previewTimer=setInterval(draw,Math.max(30,frames[0].delay||200))}
+async function imageToFrame(file,w,h){const url=URL.createObjectURL(file);try{const img=await new Promise((res,rej)=>{const im=new Image();im.onload=()=>res(im);im.onerror=rej;im.src=url});return [drawImageToFrame(img,w,h,200)]}finally{URL.revokeObjectURL(url)}}
+function drawImageToFrame(img,w,h,delay){const c=$('canvas'),ctx=c.getContext('2d',{willReadFrequently:true});c.width=w;c.height=h;ctx.clearRect(0,0,w,h);ctx.imageSmoothingEnabled=false;ctx.drawImage(img,0,0,w,h);const d=ctx.getImageData(0,0,w,h).data,p=[];for(let i=0;i<d.length;i+=4)p.push([d[i],d[i+1],d[i+2],d[i+3]]);return{pixels:p,delay}}
+function parseGif(buf,w,h,maxFrames,overrideDelay){const b=new Uint8Array(buf);let p=0;function rd(n){const s=b.slice(p,p+n);p+=n;return s}function u16(){const v=b[p]|(b[p+1]<<8);p+=2;return v}function subBlocks(){let out=[];for(;;){const n=b[p++];if(!n)break;out.push(...b.slice(p,p+n));p+=n}return new Uint8Array(out)}function table(n){let t=[];for(let i=0;i<n;i++)t.push([b[p++],b[p++],b[p++],255]);return t}const sig=String.fromCharCode(...rd(6));if(!sig.startsWith('GIF'))throw Error('不是 GIF 文件');const sw=u16(),sh=u16(),packed=b[p++],bg=b[p++];p++;const gctFlag=packed&0x80,gctSize=2<<(packed&7);const gct=gctFlag?table(gctSize):[];let gce={delay:100,trans:null,dispose:0};let screen=new Uint8ClampedArray(sw*sh*4);/* Icons should preserve transparent pixels. Start with a fully transparent canvas instead of the GIF background color, otherwise transparent pixels in the first frame become opaque. */const frames=[];while(p<b.length&&frames.length<maxFrames){const sep=b[p++];if(sep===0x3B)break;if(sep===0x21){const lab=b[p++];if(lab===0xF9){p++;const pk=b[p++],del=u16()*10,tr=b[p++];p++;gce={delay:overrideDelay||Math.max(30,del||100),trans:(pk&1)?tr:null,dispose:(pk>>2)&7}}else subBlocks();continue}if(sep!==0x2C)throw Error('GIF 块格式不支持');const ix=u16(),iy=u16(),iw=u16(),ih=u16(),ip=b[p++];const lct=ip&0x80?table(2<<(ip&7)):null,inter=!!(ip&0x40),ct=lct||gct;const min=b[p++],data=subBlocks();const idx=lzwDecode(min,data,iw*ih);const prev=screen.slice();let order=[];if(inter){for(const [st,step] of [[0,8],[4,8],[2,4],[1,2]])for(let y=st;y<ih;y+=step)order.push(y)}else for(let y=0;y<ih;y++)order.push(y);let k=0;for(const y of order){for(let x=0;x<iw;x++,k++){const ci=idx[k];if(ci===undefined)continue;if(gce.trans!==null&&ci===gce.trans)continue;const col=ct[ci]||[0,0,0,255];const sx=ix+x,sy=iy+y;if(sx<0||sy<0||sx>=sw||sy>=sh)continue;const o=(sy*sw+sx)*4;screen[o]=col[0];screen[o+1]=col[1];screen[o+2]=col[2];screen[o+3]=255}}frames.push(scaleRgba(screen,sw,sh,w,h,gce.delay));if(gce.dispose===2){for(let y=iy;y<iy+ih;y++)for(let x=ix;x<ix+iw;x++){if(x<0||y<0||x>=sw||y>=sh)continue;const o=(y*sw+x)*4;/* Restore to transparent background for icon use. */screen[o]=screen[o+1]=screen[o+2]=0;screen[o+3]=0}}else if(gce.dispose===3)screen=prev;gce={delay:100,trans:null,dispose:0}}return frames}
+function lzwDecode(min,data,limit){let pos=0;function code(size){let c=0;for(let i=0;i<size;i++){if(data[pos>>3]&(1<<(pos&7)))c|=1<<i;pos++}return c}const clear=1<<min,end=clear+1;let size=min+1,dict=[],out=[];function reset(){dict=[];for(let i=0;i<clear;i++)dict[i]=[i];dict[clear]=[];dict[end]=null;size=min+1}reset();let prev=null;for(;;){let c=code(size);if(c===clear){reset();prev=null;continue}if(c===end||out.length>=limit)break;let entry=dict[c]?dict[c].slice():(prev?prev.concat(prev[0]):[]);out.push(...entry);if(prev){dict.push(prev.concat(entry[0]));if(dict.length===(1<<size)&&size<12)size++}prev=entry}return out.slice(0,limit)}
+function scaleRgba(rgba,sw,sh,w,h,delay){const pixels=[];for(let y=0;y<h;y++)for(let x=0;x<w;x++){const sx=Math.min(sw-1,Math.floor(x*sw/w)),sy=Math.min(sh-1,Math.floor(y*sh/h)),o=(sy*sw+sx)*4;pixels.push([rgba[o],rgba[o+1],rgba[o+2],rgba[o+3]])}return{pixels,delay}}
+function apiBase(){const value=$('device').value.trim().replace(/\/+$/,'');if(!value)throw Error('请先填写设备地址');return value}
+function authHeaders(){const token=$('apiToken').value.trim();return token?{'X-Auth-Token':token}:{}}
+async function deviceApi(path,options={}){const headers=Object.assign({},authHeaders(),options.headers||{});if(options.body!==undefined)headers['Content-Type']='application/json';const response=await fetch(apiBase()+path,Object.assign({},options,{headers}));const text=await response.text();let data=text;try{data=text?JSON.parse(text):null}catch(_){}if(!response.ok){const message=data&&data.error&&data.error.message?data.error.message:text||('HTTP '+response.status);throw Error(message)}return data}
+function setApiStatus(text,isError=false){$('apiStatus').textContent=text;$('apiStatus').className=isError?'info err':'info'}
+function fillDisplayConfig(display){$('cfgBrightness').value=display.brightness;$('cfgPower').checked=!!display.power;$('cfgAppDuration').value=display.appDurationMs;$('cfgTransition').value=display.transition;$('cfgTransitionDuration').value=display.transitionDurationMs;$('cfgTimeFormat').value=display.timeFormat;$('cfgDateFormat').value=display.dateFormat;$('cfgShowWeekday').checked=!!display.showWeekday;$('cfgNightMode').checked=!!display.nightMode;$('cfgNightBrightness').value=display.nightBrightness;$('cfgNightStart').value=display.nightStartHour;$('cfgNightEnd').value=display.nightEndHour;$('cfgTextColor').value=(display.textColor||'#FFFFFF').toLowerCase();$('cfgGamma').value=display.gamma!=null?display.gamma:2.2}
+let appList=[],iconLibrary=[];
+function fillApps(apps){appList=Array.isArray(apps&&apps.apps)?apps.apps:[];const select=$('activeApp');select.textContent='';appList.forEach(item=>{const name=typeof item==='string'?item:(item&&item.name)||'';if(!name)return;const option=document.createElement('option');option.value=name;option.textContent=item&&item.enabled===false?(name+'（已禁用）'):name;select.appendChild(option)});if(apps.current)select.value=apps.current;syncAppIconSelect()}
+function syncAppIconSelect(){const name=$('activeApp').value;const app=appList.find(item=>item&&item.name===name);const bound=app&&app.icon?app.icon:'';const fallback=app&&app.defaultIcon?app.defaultIcon:'';const select=$('appIcon');select.textContent='';const none=document.createElement('option');none.value='';none.textContent=fallback?('（出厂默认：'+fallback+'）'):'（出厂默认）';select.appendChild(none);iconLibrary.forEach(icon=>{const option=document.createElement('option');option.value=icon.name;option.textContent=icon.name+' · '+icon.source;select.appendChild(option)});if(bound)select.value=bound;else if(fallback&&iconLibrary.some(icon=>icon.name===fallback))select.value=fallback;$('appEnabled').checked=!(app&&app.enabled===false)}
+function renderStoredIcons(payload){const builtins=payload&&payload.builtin&&Array.isArray(payload.builtin.icons)?payload.builtin.icons:[];const builtinList=$('builtinIcons');builtinList.textContent='';builtins.forEach(icon=>{const row=document.createElement('div');row.className='list-item';row.textContent=icon.name+' · '+icon.width+'×'+icon.height+' · '+icon.frames+'帧';builtinList.appendChild(row)});const list=$('storedIcons');list.textContent='';const icons=payload&&payload.stored&&Array.isArray(payload.stored.icons)?payload.stored.icons:[];if(!icons.length){const empty=document.createElement('div');empty.className='info';empty.textContent='设备上没有自定义图标';list.appendChild(empty);return}icons.forEach(icon=>{const row=document.createElement('div');row.className='list-item';const detail=document.createElement('span');detail.textContent=icon.name+' · '+icon.width+'×'+icon.height+' · '+icon.frames+'帧';const remove=document.createElement('button');remove.className='danger';remove.textContent='删除';remove.onclick=()=>runDeviceAction(async()=>{if(!confirm('确定删除图标 '+icon.name+'？'))return;await deviceApi('/api/v1/icons/'+encodeURIComponent(icon.name),{method:'DELETE'});await refreshIcons();setApiStatus('已删除图标：'+icon.name)});row.append(detail,remove);list.appendChild(row)})}
+let weatherState=null;
+function syncWeatherIconSelect(){const condition=$('weatherCondition').value;const select=$('weatherIcon');select.textContent='';const none=document.createElement('option');none.value='';none.textContent='（未绑定，用内置位图）';select.appendChild(none);iconLibrary.forEach(icon=>{const option=document.createElement('option');option.value=icon.name;option.textContent=icon.name+' · '+icon.source;select.appendChild(option)});const bound=weatherState&&weatherState.icons?weatherState.icons[condition]:'';if(bound)select.value=bound}
+async function refreshWeather(){weatherState=await deviceApi('/api/v1/apps/Weather');$('weatherInfo').textContent=JSON.stringify(weatherState,null,2);syncWeatherIconSelect()}
+async function refreshIcons(){const payload=await deviceApi('/api/v1/icons');const builtins=payload&&payload.builtin&&Array.isArray(payload.builtin.icons)?payload.builtin.icons:[];const stored=payload&&payload.stored&&Array.isArray(payload.stored.icons)?payload.stored.icons:[];iconLibrary=builtins.map(icon=>({name:icon.name,source:'内置'})).concat(stored.map(icon=>({name:icon.name,source:'已上传'})));renderStoredIcons(payload);syncAppIconSelect();syncWeatherIconSelect()}
+async function refreshNotification(){const state=await deviceApi('/api/v1/notifications');$('notificationState').textContent=JSON.stringify(state,null,2);return state}
+async function refreshScreen(){const screen=await deviceApi('/api/v1/display/screen');const matrix=$('screenMatrix');matrix.textContent='';if(!screen||!screen.width||!screen.height||!Array.isArray(screen.pixels))throw Error('屏幕 API 返回格式无效');matrix.style.gridTemplateColumns='repeat('+screen.width+',auto)';screen.pixels.slice(0,screen.width*screen.height).forEach(value=>{const pixel=document.createElement('div');pixel.className='screen-px';pixel.style.background='#'+(Number(value)>>>0).toString(16).padStart(6,'0').slice(-6);matrix.appendChild(pixel)})}
+async function refreshDevice(){const [version,device,display,apps]=await Promise.all([deviceApi('/api/v1/version'),deviceApi('/api/v1/device'),deviceApi('/api/v1/display'),deviceApi('/api/v1/apps')]);fillDisplayConfig(display);fillApps(apps);$('deviceInfo').textContent=JSON.stringify({version,device,display,apps},null,2);await refreshIcons();try{await loadAppSettings()}catch(_){};try{await refreshWeather()}catch(_){$('weatherInfo').textContent='设备上没有天气应用'};setApiStatus('已连接：'+(device.hostname||device.id||apiBase()))}
+async function runDeviceAction(action){try{await action();return true}catch(error){setApiStatus(error.message||String(error),true);return false}}
+async function convertSource(source,isGif){const {w,h}=parseSize(),max=Math.max(1,Math.min(60,Number($('maxFrames').value)||60)),ov=Math.max(0,Number($('frameMs').value)||0);let frames;if(isGif){log('解析 GIF...');frames=parseGif(await source.arrayBuffer(),w,h,max,ov)}else{log('解析静态图片...');frames=await imageToFrame(source,w,h)}if(!frames.length)throw Error('没有生成任何帧');const frameMs=ov||frames[0].delay||200;nciBlob=makeNci(frames,w,h);const base=($('iconName').value||'icon').replace(/[^A-Za-z0-9_-]/g,'')||'icon';nciName=base+'.nci';renderPreview(frames,w,h);$('meta').textContent=`${w}x${h}, ${frames.length} frame(s), frameMs=${frameMs}（逐帧延时表）, NCI2=${nciBlob.size} bytes`;$('download').disabled=false;$('upload').disabled=false;log('转换完成','ok')}
+async function convert(){clearLog();const f=$('file').files[0];if(!f){log('请选择 PNG 或 GIF','err');return}await convertSource(f,f.type==='image/gif'||f.name.toLowerCase().endsWith('.gif'))}
+async function convertUrl(){clearLog();const url=$('imageUrl').value.trim();if(!url)throw Error('请填写图片 URL');const parsed=new URL(url);if(parsed.protocol!=='https:'&&parsed.protocol!=='http:')throw Error('图片 URL 必须使用 HTTP 或 HTTPS');log('正在读取图片 URL...');const response=await fetch(parsed.href,{headers:{Accept:'image/png,image/gif'}});if(!response.ok)throw Error('读取图片失败：HTTP '+response.status);const type=(response.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();if(type!=='image/gif'&&type!=='image/png')throw Error('图片格式必须为 PNG 或 GIF（当前类型：'+(type||'未知')+'）');const image=await response.blob();if(image.size>2*1024*1024)throw Error('图片超过 2 MB，无法导入');if(!image.size)throw Error('图片内容为空');await convertSource(image,type==='image/gif')}
+$('convert').onclick=()=>convert().catch(e=>log(e.message||String(e),'err'));
+$('convertUrl').onclick=()=>convertUrl().catch(e=>log('URL 转换失败: '+(e.message||e),'err'));
+$('download').onclick=()=>{if(!nciBlob)return;const a=document.createElement('a');a.href=URL.createObjectURL(nciBlob);a.download=nciName;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+async function uploadIcon(name,blob){if(!validName(name))throw Error('图标名称只能包含字母、数字、_、-，长度 1..31');const r=await fetch(apiBase()+'/api/v1/icons/'+encodeURIComponent(name),{method:'PUT',headers:Object.assign({'Content-Type':'application/octet-stream'},authHeaders()),body:blob});const text=await r.text();let result;try{result=JSON.parse(text)}catch(_){}if(!r.ok)throw Error(result&&result.error&&result.error.message?result.error.message:text||('HTTP '+r.status));await refreshIcons();log('上传成功: '+name,'ok');setApiStatus('已上传图标：'+name)}
+$('upload').onclick=async()=>{try{if(!nciBlob)throw Error('请先转换');await uploadIcon($('iconName').value.trim(),nciBlob)}catch(e){log('上传失败: '+(e.message||e),'err');setApiStatus(e.message||String(e),true)}};
+$('nciFile').onchange=async()=>{const f=$('nciFile').files[0];const meta=$('nciFileMeta');if(!f){meta.textContent='未选择文件';return}if(!$('nciFileName').value.trim())$('nciFileName').value=f.name.replace(/\.nci$/i,'').replace(/[^A-Za-z0-9_-]/g,'');const b=new Uint8Array(await f.arrayBuffer());if(b.length<12||b[0]!==78||b[1]!==67||b[2]!==73||b[3]!==50){meta.textContent='不是有效的 NCI2 文件（magic 应为 NCI2）';meta.className='info err';return}const w=b[4],h=b[5],frames=b[6],flags=b[7],frameMs=b[8]|(b[9]<<8),vt=(flags&2)?'VARTIME 逐帧延时':'匀速';const pixelBytes=w*h*frames*2,expect=12+(flags&2?frames*2:0)+pixelBytes;meta.className='info';meta.textContent=`${f.name}：${w}x${h}，${frames} 帧，${vt}，frameMs=${frameMs||200}，${b.length} B`+(b.length===expect?'':'（警告：长度与头部不符，应为 '+expect+' B）')};
+$('uploadNci').onclick=async()=>{try{const f=$('nciFile').files[0];if(!f)throw Error('请选择 .nci 文件');const name=$('nciFileName').value.trim()||f.name.replace(/\.nci$/i,'');await uploadIcon(name,f)}catch(e){log('上传失败: '+(e.message||e),'err');setApiStatus(e.message||String(e),true)}};
+$('connectDevice').onclick=()=>runDeviceAction(refreshDevice);
+$('refreshDevice').onclick=()=>runDeviceAction(async()=>{await refreshDevice();await refreshScreen()});
+$('refreshIcons').onclick=()=>runDeviceAction(refreshIcons);
+$('refreshScreen').onclick=()=>runDeviceAction(refreshScreen);
+$('saveDisplay').onclick=()=>runDeviceAction(async()=>{const brightness=Number($('cfgBrightness').value),duration=Number($('cfgAppDuration').value),transitionDuration=Number($('cfgTransitionDuration').value),nightBrightness=Number($('cfgNightBrightness').value),nightStart=Number($('cfgNightStart').value),nightEnd=Number($('cfgNightEnd').value);if(!Number.isInteger(brightness)||brightness<0||brightness>255)throw Error('亮度必须为 0–255');if(!Number.isInteger(duration)||duration<0||(duration>0&&duration<1000))throw Error('应用切换间隔必须为 0 或不小于 1000 ms');if(!Number.isInteger(transitionDuration)||transitionDuration<0||transitionDuration>3000)throw Error('转场时长必须为 0–3000 ms');if(!Number.isInteger(nightBrightness)||nightBrightness<0||nightBrightness>255)throw Error('夜间亮度必须为 0–255');if(!Number.isInteger(nightStart)||nightStart<0||nightStart>23||!Number.isInteger(nightEnd)||nightEnd<0||nightEnd>23)throw Error('夜间小时必须为 0–23');const gamma=Number($('cfgGamma').value);if(!Number.isFinite(gamma)||gamma<0.5||gamma>4)throw Error('Gamma 必须为 0.5–4.0');const body={brightness,power:$('cfgPower').checked,appDurationMs:duration,transition:$('cfgTransition').value,transitionDurationMs:transitionDuration,timeFormat:$('cfgTimeFormat').value,dateFormat:$('cfgDateFormat').value,showWeekday:$('cfgShowWeekday').checked,nightMode:$('cfgNightMode').checked,nightBrightness,nightStartHour:nightStart,nightEndHour:nightEnd,textColor:$('cfgTextColor').value,gamma};const display=await deviceApi('/api/v1/display',{method:'PATCH',body:JSON.stringify(body)});fillDisplayConfig(display);setApiStatus('显示配置已更新')});
+$('setActiveApp').onclick=()=>runDeviceAction(async()=>{const apps=await deviceApi('/api/v1/apps/active',{method:'PUT',body:JSON.stringify({name:$('activeApp').value})});fillApps(apps);setApiStatus('当前应用：'+apps.current)});
+$('previousApp').onclick=()=>runDeviceAction(async()=>{const apps=await deviceApi('/api/v1/apps/previous',{method:'POST'});fillApps(apps);setApiStatus('当前应用：'+apps.current)});
+$('nextApp').onclick=()=>runDeviceAction(async()=>{const apps=await deviceApi('/api/v1/apps/next',{method:'POST'});fillApps(apps);setApiStatus('当前应用：'+apps.current)});
+$('activeApp').onchange=()=>{syncAppIconSelect();loadAppSettings()};
+
+// ---- 应用个性化设置（颜色）与单 app 显示时长 ----
+const COLOR_LABELS={textColor:'文字颜色',weekdayActiveColor:'星期条·今天',weekdayInactiveColor:'星期条·工作日',weekendActiveColor:'星期条·周末今天',weekendInactiveColor:'星期条·周末',conditionColor:'天气状况文字'};
+let appSettings=null;
+function syncAppDurationField(){const app=appList.find(item=>item&&item.name===$('activeApp').value);$('appDuration').value=app&&app.durationMs?app.durationMs:''}
+function renderAppSettings(){const grid=$('appSettingsGrid');grid.textContent='';const keys=appSettings?Object.keys(appSettings):[];if(!keys.length){const info=document.createElement('div');info.className='info';info.textContent='该应用没有可配置项';grid.appendChild(info);return}keys.forEach(key=>{const row=document.createElement('div');row.className='row';const label=document.createElement('label');label.textContent=(COLOR_LABELS[key]||key)+'（'+key+'）';const line=document.createElement('div');line.style.cssText='display:flex;align-items:center;gap:8px';const use=document.createElement('input');use.type='checkbox';use.dataset.key=key;use.dataset.role='use';use.checked=!!appSettings[key];use.title='不勾选 = 使用出厂/全局颜色';const picker=document.createElement('input');picker.type='color';picker.style.flex='1';picker.dataset.key=key;picker.dataset.role='picker';picker.value=(appSettings[key]||'#FFFFFF').toLowerCase();line.append(use,picker);row.append(label,line);grid.appendChild(row)})}
+async function loadAppSettings(){const name=$('activeApp').value;if(!name){appSettings=null;renderAppSettings();return}try{appSettings=await deviceApi('/api/v1/apps/'+encodeURIComponent(name)+'/settings');renderAppSettings()}catch(error){appSettings=null;renderAppSettings()}syncAppDurationField()}
+function collectAppSettings(forceNull){const body={};$('appSettingsGrid').querySelectorAll('input[data-role="picker"]').forEach(picker=>{const key=picker.dataset.key;const use=$('appSettingsGrid').querySelector('input[data-role="use"][data-key="'+key+'"]');body[key]=(!forceNull&&use&&use.checked)?picker.value:null});return body}
+$('saveAppSettings').onclick=()=>runDeviceAction(async()=>{const name=$('activeApp').value;appSettings=await deviceApi('/api/v1/apps/'+encodeURIComponent(name)+'/settings',{method:'PATCH',body:JSON.stringify(collectAppSettings(false))});renderAppSettings();setApiStatus('已更新 '+name+' 的颜色设置')});
+$('resetAppSettings').onclick=()=>runDeviceAction(async()=>{const name=$('activeApp').value;appSettings=await deviceApi('/api/v1/apps/'+encodeURIComponent(name)+'/settings',{method:'PATCH',body:JSON.stringify(collectAppSettings(true))});renderAppSettings();setApiStatus('已把 '+name+' 的颜色恢复为出厂值')});
+$('saveAppDuration').onclick=()=>runDeviceAction(async()=>{const name=$('activeApp').value;const raw=$('appDuration').value.trim();const value=raw?Number(raw):null;if(value!==null&&(!Number.isInteger(value)||value<1000||value>60000))throw Error('单独时长必须为 1000–60000 ms，留空则跟随全局');const apps=await deviceApi('/api/v1/apps/'+encodeURIComponent(name)+'/duration',{method:'PUT',body:JSON.stringify({durationMs:value})});fillApps(apps);syncAppDurationField();setApiStatus(value===null?(name+' 已恢复跟随全局时长'):(name+' 单独显示 '+value+' ms'))});
+$('clearAppDuration').onclick=()=>runDeviceAction(async()=>{const name=$('activeApp').value;const apps=await deviceApi('/api/v1/apps/'+encodeURIComponent(name)+'/duration',{method:'PUT',body:JSON.stringify({durationMs:null})});fillApps(apps);syncAppDurationField();setApiStatus(name+' 已恢复跟随全局时长')});
+$('setAppIcon').onclick=()=>runDeviceAction(async()=>{const name=$('activeApp').value,icon=$('appIcon').value;if(!icon)throw Error('请先从列表里选择一个图标');const apps=await deviceApi('/api/v1/apps/'+encodeURIComponent(name)+'/icon',{method:'PUT',body:JSON.stringify({icon})});fillApps(apps);setApiStatus('已将 '+name+' 的图标设为 '+icon)});
+$('clearAppIcon').onclick=()=>runDeviceAction(async()=>{const name=$('activeApp').value;const apps=await deviceApi('/api/v1/apps/'+encodeURIComponent(name)+'/icon',{method:'PUT',body:JSON.stringify({icon:null})});fillApps(apps);setApiStatus('已恢复 '+name+' 的默认图标')});
+$('appEnabled').onchange=async function(){const checkbox=this;const ok=await runDeviceAction(async()=>{const name=$('activeApp').value;const apps=await deviceApi('/api/v1/apps/'+encodeURIComponent(name)+'/enabled',{method:'PUT',body:JSON.stringify(checkbox.checked)});fillApps(apps);setApiStatus((checkbox.checked?'已启用 ':'已禁用 ')+name)});if(!ok)checkbox.checked=!checkbox.checked};
+$('weatherCondition').onchange=syncWeatherIconSelect;
+$('setWeatherIcon').onclick=()=>runDeviceAction(async()=>{const condition=$('weatherCondition').value,icon=$('weatherIcon').value;if(!icon)throw Error('请选择一个图标');const state=await deviceApi('/api/v1/apps/Weather/icons',{method:'PUT',body:JSON.stringify({[condition]:icon})});weatherState=state;$('weatherInfo').textContent=JSON.stringify(state,null,2);setApiStatus('已把 '+condition+' 的图标设为 '+icon)});
+$('clearWeatherIcon').onclick=()=>runDeviceAction(async()=>{const condition=$('weatherCondition').value;const state=await deviceApi('/api/v1/apps/Weather/icons',{method:'PUT',body:JSON.stringify({[condition]:null})});weatherState=state;$('weatherInfo').textContent=JSON.stringify(state,null,2);setApiStatus('已解绑 '+condition+' 的图标')});
+$('pullWeather').onclick=()=>runDeviceAction(async()=>{await deviceApi('/api/v1/apps/Weather/refresh',{method:'POST'});await refreshWeather();setApiStatus('已请求拉取天气（异步完成）')});
+$('sendNotification').onclick=()=>runDeviceAction(async()=>{const text=$('notificationText').value,name=$('notificationName').value.trim(),duration=Number($('notificationDuration').value);if(!text.trim())throw Error('通知内容不能为空');if(new Blob([text]).size>160)throw Error('通知内容不能超过 160 个 UTF-8 字节');if(!Number.isInteger(duration)||duration<0||(duration>0&&duration<500)||duration>600000)throw Error('显示时长必须为 0 或 500–600000 ms');const body={text,name,durationMs:duration,hold:$('notificationHold').checked,textColor:$('notificationColor').value};const state=await deviceApi('/api/v1/notifications',{method:'POST',body:JSON.stringify(body)});$('notificationState').textContent=JSON.stringify(state,null,2);setApiStatus('通知已发送')});
+$('refreshNotification').onclick=()=>runDeviceAction(async()=>{const state=await refreshNotification();setApiStatus(state.active?'通知正在显示':'当前没有活动通知')});
+$('dismissNotification').onclick=()=>runDeviceAction(async()=>{await deviceApi('/api/v1/notifications/active',{method:'DELETE'});await refreshNotification();setApiStatus('当前通知已关闭')});
+</script>
+</body>
+</html>
